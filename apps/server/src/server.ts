@@ -1,4 +1,8 @@
-import express from "express";
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
 import { logger } from "@repo/logger";
 import cors from "cors";
 
@@ -110,5 +114,39 @@ app.use(
     createContext,
   }),
 );
+
+app.use((_req, res) => {
+  return res.status(404).json({ error: "Not found" });
+});
+
+app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    return next(error);
+  }
+
+  const rawStatus =
+    typeof error === "object" && error !== null
+      ? "status" in error
+        ? error.status
+        : "statusCode" in error
+          ? error.statusCode
+          : undefined
+      : undefined;
+  const status =
+    typeof rawStatus === "number" && rawStatus >= 400 && rawStatus <= 599
+      ? rawStatus
+      : 500;
+
+  logger.error("Unhandled request error", {
+    error,
+    method: req.method,
+    path: req.path,
+    status,
+  });
+
+  return res.status(status).json({
+    error: status >= 500 ? "Internal server error" : "Bad request",
+  });
+});
 
 export default app;
