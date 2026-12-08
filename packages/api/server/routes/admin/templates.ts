@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { and, count, db, desc, eq, ilike, type SQL } from "@repo/db";
-import { fieldsTable, formsTable, usersTable } from "@repo/db/schema";
+import { and, count, db, desc, eq, ilike, inArray, type SQL } from "@repo/db";
+import { fieldsTable, formsTable, responsesTable, usersTable } from "@repo/db/schema";
 import { TemplateCategory } from "@repo/validators";
 import { TRPCError } from "@trpc/server";
 
@@ -64,7 +64,6 @@ export const adminTemplateProcedures = {
           ownerName: usersTable.name,
           ownerEmail: usersTable.email,
           fieldCount: count(fieldsTable.id),
-          responseCount: count(formsTable.id),
         })
         .from(formsTable)
         .innerJoin(usersTable, eq(usersTable.id, formsTable.ownerId))
@@ -82,6 +81,20 @@ export const adminTemplateProcedures = {
         .where(where)
         .execute();
 
+      const templateIds = rows.map((row) => row.form.id);
+      const responseCounts = new Map<string, number>();
+      if (templateIds.length > 0) {
+        const counts = await db
+          .select({ formId: responsesTable.formId, total: count() })
+          .from(responsesTable)
+          .where(inArray(responsesTable.formId, templateIds))
+          .groupBy(responsesTable.formId)
+          .execute();
+        for (const row of counts) {
+          responseCounts.set(row.formId, Number(row.total));
+        }
+      }
+
       return {
         templates: rows.map((row) => ({
           id: row.form.id,
@@ -92,7 +105,7 @@ export const adminTemplateProcedures = {
           templateCategory: row.form.templateCategory,
           isFeatured: row.form.isFeatured,
           fieldCount: Number(row.fieldCount),
-          responseCount: 0,
+          responseCount: responseCounts.get(row.form.id) ?? 0,
           ownerId: row.form.ownerId,
           ownerName: row.ownerName,
           ownerEmail: row.ownerEmail,
