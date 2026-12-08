@@ -11,6 +11,7 @@ import { generateOpenApiDocument, createOpenApiExpressMiddleware } from "trpc-to
 import { apiReference } from "@scalar/express-api-reference";
 
 import { serverRouter, createContext } from "@repo/api/server";
+import { db, sql } from "@repo/db";
 import { authHandler } from "@repo/services/auth";
 
 import { env } from "./env";
@@ -79,6 +80,29 @@ app.get("/", (_req, res) => {
 
 app.get("/health", (_req, res) => {
   return res.json({ message: "Formly server is healthy", healthy: true });
+});
+
+app.get("/ready", async (_req, res) => {
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      db.execute(sql`select 1`),
+      new Promise((_resolve, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error("Readiness check timed out")),
+          2_000,
+        );
+      }),
+    ]);
+    return res.json({ status: "ok", db: "up" });
+  } catch (error) {
+    logger.error("Readiness check failed", { error });
+    return res.status(503).json({ status: "unavailable", db: "down" });
+  } finally {
+    if (timeout) {
+      clearTimeout(timeout);
+    }
+  }
 });
 
 logger.debug(`openapi.json: ${env.BASE_URL}/openapi.json`);
