@@ -139,6 +139,7 @@ const saveDraftInput = z.object({
   answers: z.record(z.string(), z.unknown()),
   currentStep: z.number().int().nonnegative().optional(),
   email: z.string().email().max(320).optional(),
+  turnstileToken: z.string().optional(),
 });
 
 const getDraftInput = z.object({
@@ -605,6 +606,19 @@ export const publicRouter = router({
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Incorrect password",
+          });
+        }
+      }
+
+      if (!input.token) {
+        const turnstileOk = await verifyTurnstileToken(
+          input.turnstileToken,
+          ctx.ip ?? undefined,
+        );
+        if (!turnstileOk) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Bot verification failed. Please retry.",
           });
         }
       }

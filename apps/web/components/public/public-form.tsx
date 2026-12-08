@@ -537,6 +537,8 @@ function PaymentInput({
 }) {
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [orderTurnstileToken, setOrderTurnstileToken] = useState("");
+  const [orderTurnstileResetKey, setOrderTurnstileResetKey] = useState(0);
   const createOrder = trpc.payment.createOrder.useMutation();
 
   const amount = Number(field.validationRules?.amount ?? 0);
@@ -567,6 +569,10 @@ function PaymentInput({
       setError("Payments are not available in the preview.");
       return;
     }
+    if (TURNSTILE_SITE_KEY && !orderTurnstileToken) {
+      setError("Please complete the verification");
+      return;
+    }
 
     setPaying(true);
     try {
@@ -574,7 +580,10 @@ function PaymentInput({
         slug,
         password,
         fieldId: field.id,
+        turnstileToken: orderTurnstileToken || undefined,
       });
+      setOrderTurnstileToken("");
+      setOrderTurnstileResetKey((key) => key + 1);
 
       await loadRazorpayCheckoutScript();
       if (!window.Razorpay) {
@@ -615,6 +624,8 @@ function PaymentInput({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Payment failed");
       setPaying(false);
+      setOrderTurnstileToken("");
+      setOrderTurnstileResetKey((key) => key + 1);
     }
   };
 
@@ -630,6 +641,14 @@ function PaymentInput({
         </div>
       ) : (
         <div className="flex flex-col gap-2">
+          {!previewMode && TURNSTILE_SITE_KEY ? (
+            <TurnstileWidget
+              siteKey={TURNSTILE_SITE_KEY}
+              onToken={setOrderTurnstileToken}
+              onExpire={() => setOrderTurnstileToken("")}
+              resetKey={orderTurnstileResetKey}
+            />
+          ) : null}
           <button
             type="button"
             disabled={paying || !amount}
@@ -700,6 +719,8 @@ export function PublicForm({
   const [draftLink, setDraftLink] = useState<string | null>(null);
   const [draftCopied, setDraftCopied] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftTurnstileToken, setDraftTurnstileToken] = useState("");
+  const [draftTurnstileResetKey, setDraftTurnstileResetKey] = useState(0);
   const saveDraft = trpc.public.saveDraft.useMutation();
   const deleteDraft = trpc.public.deleteDraft.useMutation();
 
@@ -953,6 +974,10 @@ export function PublicForm({
 
   const handleSaveDraft = async () => {
     if (!slug) return;
+    if (!draftToken && TURNSTILE_SITE_KEY && !draftTurnstileToken) {
+      setDraftError("Please complete the verification before saving.");
+      return;
+    }
     setDraftError(null);
     setSavingDraft(true);
     try {
@@ -962,11 +987,17 @@ export function PublicForm({
         answers: values,
         currentStep: safeStep,
         token: draftToken ?? undefined,
+        turnstileToken: draftToken ? undefined : draftTurnstileToken || undefined,
       });
       onDraftToken?.(res.token);
+      setDraftTurnstileToken("");
       setDraftLink(`${window.location.origin}${res.resumeUrl}`);
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : "Could not save your draft");
+      if (!draftToken) {
+        setDraftTurnstileToken("");
+        setDraftTurnstileResetKey((key) => key + 1);
+      }
     } finally {
       setSavingDraft(false);
     }
@@ -1182,6 +1213,14 @@ export function PublicForm({
 
                 {showSaveDraft && (
                   <div className="flex flex-col gap-2">
+                    {!draftToken && TURNSTILE_SITE_KEY ? (
+                      <TurnstileWidget
+                        siteKey={TURNSTILE_SITE_KEY}
+                        onToken={setDraftTurnstileToken}
+                        onExpire={() => setDraftTurnstileToken("")}
+                        resetKey={draftTurnstileResetKey}
+                      />
+                    ) : null}
                     <div className="flex items-center justify-center gap-4">
                       <button
                         type="button"
