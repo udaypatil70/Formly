@@ -9,7 +9,7 @@ import {
 import path from "node:path";
 import multer from "multer";
 import express from "express";
-import { and, count, db, eq, isNull, lt } from "@repo/db";
+import { and, count, db, eq, gte, isNull, lt } from "@repo/db";
 import {
   fieldsTable,
   formFileUploadsTable,
@@ -287,7 +287,7 @@ export function uploadsRouter(uploadsDir: string): express.Router {
         .where(
           and(
             eq(formFileUploadsTable.formId, form.id),
-            lt(formFileUploadsTable.createdAt, new Date(Date.now() - 3_600_000)),
+            gte(formFileUploadsTable.createdAt, new Date(Date.now() - 3_600_000)),
           ),
         )
         .execute();
