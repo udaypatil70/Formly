@@ -48,6 +48,8 @@ export type PlanView = {
   tagline: string | null;
   /** Pre-formatted for display, e.g. `$10`, `$0` or `Custom`. */
   priceLabel: string;
+  comparePriceLabel: string | null;
+  yearlyTotalLabel: string | null;
   features: string[];
   entitlements: Entitlements;
   icon: LucideIcon;
@@ -99,12 +101,24 @@ export function usePlanCatalogue(billing: Billing) {
       if (!plan) return [];
 
       const minor = billing === "yearly" ? plan.priceYearlyPerMonth : plan.priceMonthly;
+      const hasYearlyDiscount =
+        billing === "yearly" &&
+        plan.priceMonthly !== null &&
+        plan.priceYearlyPerMonth !== null &&
+        plan.priceMonthly > plan.priceYearlyPerMonth;
       return [
         {
           key,
           name: plan.name,
           tagline: plan.tagline,
           priceLabel: formatPrice(minor, plan.currency),
+          comparePriceLabel: hasYearlyDiscount
+            ? formatPrice(plan.priceMonthly, plan.currency)
+            : null,
+          yearlyTotalLabel:
+            plan.priceYearlyPerMonth === null
+              ? null
+              : formatPrice(plan.priceYearlyPerMonth * 12, plan.currency),
           features: plan.features,
           entitlements: plan.entitlements as Entitlements,
           icon: chrome.icon,
@@ -139,6 +153,8 @@ export function usePlanCatalogue(billing: Billing) {
 export function billingCaption(plan: PlanView, billing: Billing): string {
   if (plan.key === "free") return "free forever";
   if (plan.priceLabel === "Custom") return "tailored to your team";
-  if (billing === "yearly") return "billed annually";
-  return "";
+  if (billing === "yearly") {
+    return `${plan.yearlyTotalLabel ?? ""} billed annually`.trim();
+  }
+  return "billed monthly";
 }

@@ -33,6 +33,7 @@ export function LoginPage() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const handledQuery = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const homeFor = (user?: { role?: "admin" | "user" } | null) =>
     user?.role === "admin" ? "/admin" : "/dashboard";
@@ -99,8 +100,8 @@ export function LoginPage() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async () => {
+    if (!formRef.current?.reportValidity()) return;
     if (!email.trim() || !password) {
       setError("Email and password are required");
       return;
@@ -242,7 +243,7 @@ export function LoginPage() {
             <span className="bg-border h-px flex-1" />
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form ref={formRef} onSubmit={(event) => event.preventDefault()} className="space-y-4">
             {error && (
               <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
@@ -311,7 +312,12 @@ export function LoginPage() {
               />
             ) : null}
 
-            <Button type="submit" className="h-10 w-full" disabled={loading}>
+            <Button
+              type="button"
+              onClick={() => void handleSubmit()}
+              className="h-10 w-full"
+              disabled={loading}
+            >
               {loading ? <Spinner /> : mode === "sign-in" ? <LogInIcon /> : <UserPlusIcon />}
               {mode === "sign-in" ? "Sign in" : "Create account"}
             </Button>

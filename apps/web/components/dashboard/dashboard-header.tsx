@@ -1,12 +1,10 @@
-import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronsUpDownIcon, LogOutIcon, PlusIcon, UserIcon } from "lucide-react";
-import { toast } from "sonner";
 
-import { trpc } from "~/trpc/client";
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
+import { useSignOut } from "~/hooks/use-sign-out";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,21 +37,7 @@ function initials(name: string): string {
 
 export function DashboardHeader({ user }: DashboardHeaderProps) {
   const navigate = useNavigate();
-  const utils = trpc.useUtils();
-  const signOut = trpc.auth.signOut.useMutation();
-  const [signOutPending, setSignOutPending] = useState(false);
-
-  const handleSignOut = async () => {
-    setSignOutPending(true);
-    try {
-      await signOut.mutateAsync();
-      utils.auth.getSession.setData(undefined, { user: null, session: null });
-      navigate("/login", { replace: true });
-    } catch {
-      toast.error("Couldn't sign out. Please try again.");
-      setSignOutPending(false);
-    }
-  };
+  const { handleSignOut, pending: signOutPending } = useSignOut();
 
   return (
     <header className="bg-background/80 sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur-md md:px-6">
