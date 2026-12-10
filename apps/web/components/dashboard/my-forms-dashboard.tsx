@@ -51,6 +51,9 @@ export function MyFormsDashboard() {
     id: string;
     title: string;
     slug: string;
+    visibility: "public" | "unlisted";
+    customDomain?: string | null;
+    customDomainStatus?: "pending" | "verified" | "failed" | null;
   } | null>(null);
 
   const formsQuery = trpc.form.getAllMine.useQuery(
@@ -64,6 +67,7 @@ export function MyFormsDashboard() {
   const archiveMutation = trpc.form.archive.useMutation();
   const restoreMutation = trpc.form.restore.useMutation();
   const deleteMutation = trpc.form.delete.useMutation();
+  const formUpdateMutation = trpc.form.update.useMutation();
 
   const forms = (formsQuery.data?.forms ?? []).filter((form) =>
     deferredSearch
@@ -79,6 +83,24 @@ export function MyFormsDashboard() {
       toast.success(message);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Something went wrong");
+    }
+  };
+
+  const updateShareVisibility = async (visibility: "public" | "unlisted") => {
+    if (!shareForm) return;
+    try {
+      await formUpdateMutation.mutateAsync({ id: shareForm.id, visibility });
+      setShareForm((current) =>
+        current ? { ...current, visibility } : current,
+      );
+      await utils.form.getAllMine.invalidate();
+      toast.success(
+        visibility === "public"
+          ? "Form is now listed on Explore"
+          : "Form is now unlisted",
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to update visibility");
     }
   };
 
@@ -374,6 +396,7 @@ export function MyFormsDashboard() {
           if (!open) setShareForm(null);
         }}
         form={shareForm}
+        onVisibilityChange={updateShareVisibility}
       />
     </div>
   );

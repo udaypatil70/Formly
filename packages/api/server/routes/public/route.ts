@@ -1,11 +1,26 @@
 ﻿import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { db, eq, and, or, desc, count, ilike, isNull, inArray, sql } from "@repo/db";
+import {
+  db,
+  eq,
+  and,
+  or,
+  desc,
+  count,
+  countDistinct,
+  ilike,
+  isNull,
+  inArray,
+  ne,
+  sql,
+} from "@repo/db";
 import {
   answersTable,
   formsTable,
+  fieldsTable,
   responsesTable,
   themesTable,
+  usersTable,
   formViewsTable,
   formPaymentsTable,
   formDraftsTable,
@@ -51,6 +66,39 @@ import {
 import type { SelectForm } from "@repo/db/schema";
 
 const TAGS = ["Public"];
+
+const EXPLORE_THEME_TYPES = ["minimal", "retro", "anime", "neon", "nature", "other"] as const;
+const EXPLORE_THEME_FILTERS = ["minimal", "retro", "anime", "neon", "nature"] as const;
+type ExploreThemeType = (typeof EXPLORE_THEME_TYPES)[number];
+type ExploreThemeFilter = (typeof EXPLORE_THEME_FILTERS)[number];
+
+const EXPLORE_THEME_TERMS: Record<ExploreThemeFilter, string[]> = {
+  minimal: ["minimal", "clean slate", "mono studio"],
+  retro: ["retro", "arcade", "pixel"],
+  anime: ["anime", "sakura", "manga"],
+  neon: ["neon"],
+  nature: ["nature", "forest", "bamboo", "wildflower", "meadow", "grove", "garden", "alpine", "sage"],
+};
+
+function exploreThemeType(name: string | null, category: string | null): ExploreThemeType {
+  const normalized = name?.toLowerCase() ?? "";
+  if (category === "anime" || /anime|sakura|manga/.test(normalized)) return "anime";
+  if (/retro|arcade|pixel/.test(normalized)) return "retro";
+  if (/neon/.test(normalized)) return "neon";
+  if (/nature|forest|bamboo|wildflower|meadow|grove|garden|alpine|sage/.test(normalized)) {
+    return "nature";
+  }
+  if (/minimal|clean slate|mono studio/.test(normalized)) return "minimal";
+  return "other";
+}
+
+function exploreThemeCondition(theme: ExploreThemeFilter) {
+  const byName = EXPLORE_THEME_TERMS[theme].map((term) =>
+    ilike(themesTable.name, `%${term}%`),
+  );
+  if (theme === "anime") byName.push(eq(themesTable.category, "anime"));
+  return or(...byName);
+}
 
 const hashIp = (ip: string) =>
   createHash("sha256").update(`formly-salt:${ip}`).digest("hex");
@@ -1611,133 +1659,158 @@ export const publicRouter = router({
       };
     }),
 
-  /** Explore/gallery: list published public forms (paginated, searchable). */
+  /** Return safe, paginated data for the public form discovery gallery. */
   getExploreForms: publicProcedure
     .meta({
       openapi: { method: "GET", path: "/explore/forms", tags: TAGS },
     })
     .input(
       z.object({
-        page: z.number().int().positive().default(1),
-        pageSize: z.number().int().min(1).max(50).default(12),
-        search: z.string().max(100).optional(),
-        featured: z.boolean().optional(),
-        category: z
-          .enum([
-            "movies",
-            "anime",
-            "games",
-            "startups",
-            "tech",
-            "os",
-            "events",
-            "community",
-          ])
-          .optional(),
+        page: z.number().int().positive().max(1_000_000).default(1),
+        limit: z.number().int().min(1).max(50).default(6),
+        search: z.string().trim().max(100).optional(),
+        theme: z.enum(["all", ...EXPLORE_THEME_FILTERS]).default("all"),
+        excludeExpired: z.boolean().default(false),
       }),
     )
     .output(
       z.object({
-        forms: z.array(
+        items: z.array(
           z.object({
             id: z.string().uuid(),
             title: z.string(),
-            description: z.string().nullable().optional(),
-            slug: z.string(),
-            createdAt: z.string(),
-            isFeatured: z.boolean(),
-            responseCount: z.number(),
-            themeName: z.string().nullable().optional(),
-            themeCategory: z.string().nullable().optional(),
-            colors: z
+            description: z.string().nullable(),
+            theme: z
               .object({
-                primary: z.string(),
-                background: z.string(),
-                surface: z.string(),
-                text: z.string(),
+                name: z.string(),
+                type: z.enum(EXPLORE_THEME_TYPES),
               })
-              .nullable()
-              .optional(),
+              .nullable(),
+            creatorName: z.string(),
+            responseCount: z.number().int().nonnegative(),
+            fieldCount: z.number().int().nonnegative(),
+            expiryDate: z.string().nullable(),
+            expired: z.boolean(),
+            slug: z.string(),
           }),
         ),
-        total: z.number(),
+        totalCount: z.number().int().nonnegative(),
+        totalPages: z.number().int().nonnegative(),
         page: z.number(),
-        pageSize: z.number(),
+        limit: z.number(),
       }),
     )
-    .query(async ({ input }) => {
-      const { page, pageSize } = input;
-
-      // Explore shows ordinary published forms plus any template an operator
-      // has featured. Templates are authored as drafts, so requiring
-      // `status = published` everywhere would make featuring one a no-op.
-      const publishable = or(
-        and(eq(formsTable.isTemplate, false), eq(formsTable.status, "published")),
-        and(eq(formsTable.isTemplate, true), eq(formsTable.isFeatured, true)),
-      )!;
+    .query(async ({ ctx, input }) => {
+      const requestLimit = await rateLimit(
+        `explore:${hashIp(ctx.ip ?? "unknown")}`,
+        { limit: 60, windowMs: 60_000 },
+      );
+      if (requestLimit.limited) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many requests, please try again later",
+        });
+      }
 
       const conditions = [
-        publishable,
+        eq(formsTable.status, "published"),
         eq(formsTable.archived, false),
         eq(formsTable.visibility, "public"),
+        eq(formsTable.isTemplate, false),
       ];
-      if (input.search) {
-        const search = `%${input.search}%`;
-        conditions.push(ilike(formsTable.title, search));
+      const search = input.search?.trim();
+      if (search) {
+        const pattern = `%${search.replace(/[%_]/g, "\\$&")}%`;
+        conditions.push(
+          or(
+            ilike(formsTable.title, pattern),
+            ilike(formsTable.description, pattern),
+          )!,
+        );
       }
-      if (input.featured) {
-        conditions.push(eq(formsTable.isFeatured, true));
+      if (input.theme !== "all") {
+        conditions.push(exploreThemeCondition(input.theme)!);
       }
-      if (input.category) {
-        conditions.push(eq(themesTable.category, input.category));
+      if (input.excludeExpired) {
+        const now = new Date().toISOString();
+        conditions.push(sql`(
+          (${formsTable.settings}->>'closesAt' IS NULL OR ${formsTable.settings}->>'closesAt' > ${now})
+          AND (${formsTable.settings}->>'expiry' IS NULL OR ${formsTable.settings}->>'expiry' > ${now})
+        )`);
       }
-      const where = and(...conditions);
+      const where = and(...conditions)!;
 
       const rows = await db
         .select({
-          form: formsTable,
+          id: formsTable.id,
+          title: formsTable.title,
+          description: formsTable.description,
+          slug: formsTable.slug,
+          settings: formsTable.settings,
+          creatorName: usersTable.name,
           themeName: themesTable.name,
           themeCategory: themesTable.category,
-          themeColors: themesTable.colors,
-          responseCount: count(responsesTable.id),
+          responseCount: countDistinct(responsesTable.id),
+          fieldCount: countDistinct(fieldsTable.id),
         })
         .from(formsTable)
         .leftJoin(themesTable, eq(themesTable.id, formsTable.themeId))
+        .innerJoin(usersTable, eq(usersTable.id, formsTable.ownerId))
         .leftJoin(responsesTable, eq(responsesTable.formId, formsTable.id))
+        .leftJoin(
+          fieldsTable,
+          and(
+            eq(fieldsTable.formId, formsTable.id),
+            ne(fieldsTable.type, "page_break"),
+          ),
+        )
         .where(where)
-        .groupBy(formsTable.id, themesTable.id)
-        .orderBy(desc(formsTable.isFeatured), desc(formsTable.createdAt))
-        .limit(pageSize)
-        .offset((page - 1) * pageSize)
+        .groupBy(formsTable.id, themesTable.id, usersTable.id)
+        .orderBy(desc(formsTable.createdAt))
+        .limit(input.limit)
+        .offset((input.page - 1) * input.limit)
         .execute();
 
       const [totalRow] = await db
         .select({ total: count() })
         .from(formsTable)
+        .leftJoin(themesTable, eq(themesTable.id, formsTable.themeId))
         .where(where)
         .execute();
+      const totalCount = Number(totalRow?.total ?? 0);
 
       return {
-        forms: rows.map((row) => ({
-          id: row.form.id,
-          title: row.form.title,
-          description: row.form.description,
-          slug: row.form.slug,
-          createdAt: row.form.createdAt.toISOString(),
-          isFeatured: row.form.isFeatured,
-          responseCount: Number(row.responseCount),
-          themeName: row.themeName ?? null,
-          themeCategory: row.themeCategory ?? null,
-          colors: row.themeColors ?? {
-            primary: "#6d28d9",
-            background: "#09090b",
-            surface: "#18181b",
-            text: "#fafafa",
-          },
-        })),
-        total: Number(totalRow?.total ?? 0),
-        page,
-        pageSize,
+        items: rows.map((row) => {
+          const expiryCandidates = [
+            parseSettingDate(row.settings?.closesAt),
+            parseSettingDate(row.settings?.expiry),
+          ].filter((date): date is Date => date !== null);
+          const expiry = expiryCandidates.sort(
+            (left, right) => left.getTime() - right.getTime(),
+          )[0] ?? null;
+
+          return {
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            theme: row.themeName
+              ? {
+                  name: row.themeName,
+                  type: exploreThemeType(row.themeName, row.themeCategory),
+                }
+              : null,
+            creatorName: row.creatorName,
+            responseCount: Number(row.responseCount),
+            fieldCount: Number(row.fieldCount),
+            expiryDate: expiry?.toISOString() ?? null,
+            expired: expiry !== null && expiry.getTime() <= Date.now(),
+            slug: row.slug,
+          };
+        }),
+        totalCount,
+        totalPages: Math.ceil(totalCount / input.limit),
+        page: input.page,
+        limit: input.limit,
       };
     }),
 });

@@ -23,7 +23,7 @@ type FieldType =
 
 import { seeds as themeSeeds } from "./seed-themes";
 
-const SYSTEM_ID = "00000000-0000-4000-8000-0000000000a0";
+export const SYSTEM_ID = "00000000-0000-4000-8000-0000000000a0";
 
 const slugify = (value: string) =>
   value
