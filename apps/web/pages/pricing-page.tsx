@@ -1,11 +1,17 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRightIcon, CheckIcon, MinusIcon, SparklesIcon, HelpCircleIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  MinusIcon,
+  SparklesIcon,
+  HelpCircleIcon,
+} from "lucide-react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
+import { PlanCards } from "~/components/marketing/plan-cards";
 import {
   Accordion,
   AccordionContent,
@@ -122,75 +128,16 @@ export function PricingPage() {
             Pricing is temporarily unavailable. Please try again shortly.
           </p>
         ) : (
-          <div className="mt-10 grid gap-5 lg:grid-cols-3">
-            {isLoading
-              ? Array.from({ length: 3 }).map((_, index) => (
+          <div className="mt-10">
+            {isLoading ? (
+              <div className="grid gap-5 lg:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, index) => (
                   <Skeleton key={index} className="h-[26rem] rounded-2xl" />
-                ))
-              : plans.map((tier) => (
-                  <Card
-                    key={tier.key}
-                    className={cn(
-                      "relative flex flex-col p-6",
-                      tier.highlight
-                        ? "border-violet-500/40 bg-gradient-to-b from-violet-950/40 to-white/[0.02] shadow-xl shadow-violet-500/10"
-                        : "border-border/60 bg-white/[0.02]",
-                    )}
-                  >
-                    {tier.highlight && (
-                      <Badge className="bg-violet-600 text-white shadow-lg shadow-violet-600/30">
-                        Most popular
-                      </Badge>
-                    )}
-                    <span
-                      className={cn(
-                        "mt-4 flex size-11 items-center justify-center rounded-xl border [&>svg]:size-5",
-                        tier.highlight
-                          ? "border-violet-500/30 bg-violet-500/15 text-violet-300"
-                          : "border-border/60 bg-white/[0.04] text-muted-foreground",
-                      )}
-                    >
-                      <tier.icon />
-                    </span>
-                    <h3 className="mt-4 text-lg font-semibold">{tier.name}</h3>
-                    <p className="text-muted-foreground text-sm">{tier.tagline}</p>
-                    <div className="mt-5 flex items-baseline gap-1">
-                      <span className="text-4xl font-semibold tracking-tight">
-                        {tier.priceLabel}
-                      </span>
-                      {tier.priceLabel !== "Custom" && (
-                        <span className="text-muted-foreground text-sm">/ month</span>
-                      )}
-                    </div>
-                    <p className="text-muted-foreground mt-1 h-4 text-xs">
-                      {billingCaption(tier, billing)}
-                    </p>
-                    <Button
-                      asChild
-                      className={cn(
-                        "mt-6 w-full",
-                        tier.highlight
-                          ? "bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
-                          : tier.key === "enterprise"
-                            ? "bg-white text-zinc-900 hover:bg-white/90"
-                            : "border-border/60 bg-white/5 backdrop-blur hover:bg-white/10",
-                      )}
-                    >
-                      <Link to="/login">
-                        {tier.cta}
-                        <ArrowRightIcon />
-                      </Link>
-                    </Button>
-                    <ul className="mt-7 space-y-3">
-                      {tier.features.map((feature) => (
-                        <li key={feature} className="flex items-start gap-2.5 text-sm">
-                          <CheckIcon className="text-emerald-400 mt-0.5 size-4 shrink-0" />
-                          <span className="text-muted-foreground">{feature}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
                 ))}
+              </div>
+            ) : (
+              <PlanCards plans={plans} billing={billing} />
+            )}
           </div>
         )}
       </section>
@@ -226,7 +173,7 @@ export function PricingPage() {
                         {tier.name}
                         {tier.highlight && (
                           <div className="text-muted-foreground mt-0.5 text-xs font-normal">
-                            {tier.priceLabel}/mo billed yearly
+                            {tier.priceLabel}/mo {billingCaption(tier, billing)}
                           </div>
                         )}
                       </th>

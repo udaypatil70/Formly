@@ -36,6 +36,7 @@ import {
   razorpayConfigured,
 } from "../../utils/razorpay";
 import { getFieldsForForm } from "../../utils/form";
+import { verifyTurnstileToken } from "../../utils/turnstile";
 import { emitPaymentTransitions } from "../../utils/webhooks";
 import { assertFormOwner } from "../form/route";
 import type { SelectForm } from "@repo/db/schema";
@@ -48,6 +49,7 @@ const createOrderInput = z.object({
   slug: z.string().min(1).max(255),
   password: z.string().optional(),
   fieldId: z.string().uuid(),
+  turnstileToken: z.string().optional(),
 });
 
 const createOrderOutput = z.object({
@@ -189,6 +191,17 @@ export const paymentRouter = router({
             message: "Incorrect password",
           });
         }
+      }
+
+      const turnstileOk = await verifyTurnstileToken(
+        input.turnstileToken,
+        ctx.ip ?? undefined,
+      );
+      if (!turnstileOk) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Bot verification failed. Please retry.",
+        });
       }
 
       const { fields } = await getFieldsForForm(published.id);
