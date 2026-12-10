@@ -53,7 +53,7 @@ export interface FormBuilderMeta {
   description?: string | null;
   slug: string;
   status: string;
-  visibility: string;
+  visibility: "public" | "unlisted";
   themeId?: string | null;
   customDomain?: string | null;
   customDomainStatus?: "pending" | "verified" | "failed" | null;
@@ -332,6 +332,26 @@ export function FormBuilder({
       .catch((e) => {
         toast.error(e?.message ?? "Failed to save form");
       });
+  };
+
+  const updateVisibility = async (visibility: "public" | "unlisted") => {
+    const previousVisibility = meta.visibility;
+    setMeta((current) => ({ ...current, visibility }));
+    try {
+      await formUpdate.mutateAsync({ id: formId, visibility });
+      toast.success(
+        visibility === "public"
+          ? "Form is now listed on Explore"
+          : "Form is now unlisted",
+      );
+    } catch (error) {
+      setMeta((current) =>
+        current.visibility === visibility
+          ? { ...current, visibility: previousVisibility }
+          : current,
+      );
+      toast.error(error instanceof Error ? error.message : "Failed to update visibility");
+    }
   };
 
   const updateSettings = (patch: Partial<BuilderFormSettings>) => {
@@ -632,11 +652,13 @@ export function FormBuilder({
           id: formId,
           title: meta.title,
           slug: meta.slug,
+          visibility: meta.visibility,
           customDomain: meta.customDomain ?? null,
           customDomainStatus: meta.customDomainStatus ?? null,
         }}
         open={shareOpen}
         onOpenChange={setShareOpen}
+        onVisibilityChange={updateVisibility}
       />
 
       <PreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} form={previewForm} />

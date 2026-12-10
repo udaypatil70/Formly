@@ -26,6 +26,7 @@ import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 import { cn } from "~/lib/utils";
 import { PlanCards } from "~/components/marketing/plan-cards";
+import { PublicFormCard } from "~/components/public/public-form-card";
 import {
   BILLING_OPTIONS,
   YEARLY_DISCOUNT_LABEL,
@@ -188,6 +189,12 @@ export function LandingPage() {
     page: 1,
     pageSize: 1,
   });
+  const publicForms = trpc.public.getExploreForms.useQuery({
+    page: 1,
+    limit: 3,
+    theme: "all",
+    excludeExpired: true,
+  });
 
   return (
     <div className="min-h-svh bg-background">
@@ -226,16 +233,6 @@ export function LandingPage() {
                 <Link to="/login">
                   Start building free
                   <ArrowRightIcon />
-                </Link>
-              </Button>
-              <Button
-                asChild
-                variant="outline"
-                className="h-11 border-border/60 bg-white/5 px-6 text-[15px] backdrop-blur hover:bg-white/10"
-              >
-                <Link to="/docs">
-                  <Code2Icon />
-                  Read the docs
                 </Link>
               </Button>
             </div>
@@ -475,6 +472,40 @@ export function LandingPage() {
           ))}
         </div>
       </section>
+
+      {publicForms.data && publicForms.data.items.length > 0 && (
+        <section className="border-b border-border/60">
+          <div className="mx-auto w-full max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
+            <div className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <Badge
+                  variant="outline"
+                  className="border-violet-500/30 bg-violet-500/10 px-3 py-1 text-violet-300"
+                >
+                  LIVE FORMS
+                </Badge>
+                <h2 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
+                  See it in action
+                </h2>
+                <p className="text-muted-foreground mt-3 max-w-2xl text-sm sm:text-base">
+                  Real forms built by the community, open for anyone to fill out right now.
+                </p>
+              </div>
+              <Button asChild variant="outline" className="shrink-0">
+                <Link to="/explore">
+                  Explore all forms
+                  <ArrowRightIcon />
+                </Link>
+              </Button>
+            </div>
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {publicForms.data.items.map((form) => (
+                <PublicFormCard key={form.id} form={form} />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Features */}
       <section id="features" className="scroll-mt-20">

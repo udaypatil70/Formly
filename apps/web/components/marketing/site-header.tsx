@@ -11,7 +11,6 @@ const NAV_ITEMS = [
   { label: "Templates", href: "/templates" },
   { label: "Explore", href: "/explore" },
   { label: "Pricing", href: "/pricing" },
-  { label: "Docs", href: "/docs" },
 ];
 
 export function SiteHeader() {

@@ -1,5 +1,6 @@
 import { seedThemes } from "./seed-themes";
 import { seedTemplates } from "./seed-templates";
+import { seedPublicForms } from "./seed-public-forms";
 
 /**
  * Seeds the predefined theme library and the template catalog. Idempotent:
@@ -11,6 +12,7 @@ import { seedTemplates } from "./seed-templates";
 async function main() {
   await seedThemes();
   await seedTemplates();
+  await seedPublicForms();
   process.exit(0);
 }
 

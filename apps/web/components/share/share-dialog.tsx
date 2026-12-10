@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
 import { QRCodeCanvas } from "qrcode.react";
 import {
+  Globe2Icon,
+  LockKeyholeIcon,
   CheckIcon,
   Code2Icon,
   CopyIcon,
@@ -21,6 +23,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Input } from "~/components/ui/input";
+import { Switch } from "~/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { cn } from "~/lib/utils";
 
@@ -28,6 +31,7 @@ type ShareTarget = {
   id: string;
   title: string;
   slug: string;
+  visibility: "public" | "unlisted";
   customDomain?: string | null;
   customDomainStatus?: "pending" | "verified" | "failed" | null;
 } | null;
@@ -36,13 +40,16 @@ export function ShareDialog({
   form,
   open,
   onOpenChange,
+  onVisibilityChange,
 }: {
   form: ShareTarget;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onVisibilityChange: (visibility: "public" | "unlisted") => Promise<void>;
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [embedType, setEmbedType] = useState<"iframe" | "script">("iframe");
+  const [visibilitySaving, setVisibilitySaving] = useState(false);
   const qrRef = useRef<HTMLCanvasElement>(null);
 
   if (!form) return null;
@@ -62,6 +69,15 @@ export function ShareDialog({
   const iframeCode = `<iframe src="${url}" width="100%" height="640" style="border:0;border-radius:12px" loading="lazy" allowfullscreen></iframe>`;
   const scriptCode = `<script src="${window.location.origin}/embed.js" data-form="${form.slug}" async></script>`;
   const embedCode = embedType === "iframe" ? iframeCode : scriptCode;
+
+  const changeVisibility = async (isPublic: boolean) => {
+    setVisibilitySaving(true);
+    try {
+      await onVisibilityChange(isPublic ? "public" : "unlisted");
+    } finally {
+      setVisibilitySaving(false);
+    }
+  };
 
   const copy = (key: string, text: string, label: string) => async () => {
     try {
@@ -128,6 +144,33 @@ export function ShareDialog({
             your Formly address. Finish DNS verification to switch over.
           </p>
         ) : null}
+
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-border/60 p-3">
+          <div className="flex items-start gap-3">
+            {form.visibility === "public" ? (
+              <Globe2Icon className="text-violet-400 mt-0.5 size-4" aria-hidden="true" />
+            ) : (
+              <LockKeyholeIcon className="text-muted-foreground mt-0.5 size-4" aria-hidden="true" />
+            )}
+            <div>
+              <label htmlFor="form-public-visibility" className="text-sm font-medium">
+                List this form on Explore
+              </label>
+              <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                {form.visibility === "public"
+                  ? "Anyone can discover this published form."
+                  : "Only people with the direct link can find this form."}
+              </p>
+            </div>
+          </div>
+          <Switch
+            id="form-public-visibility"
+            checked={form.visibility === "public"}
+            disabled={visibilitySaving}
+            onCheckedChange={(checked) => void changeVisibility(checked)}
+            aria-label="List this form on Explore"
+          />
+        </div>
 
         <div className="flex items-center gap-2">
           <Input readOnly value={url} className="font-mono text-xs" />

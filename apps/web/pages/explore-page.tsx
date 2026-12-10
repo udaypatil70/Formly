@@ -1,76 +1,99 @@
-import { useDeferredValue, useState } from "react";
-import { keepPreviousData } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { CompassIcon, InboxIcon, StarIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowRightIcon, CompassIcon, SearchIcon } from "lucide-react";
 
 import { trpc } from "~/trpc/client";
+import { PublicFormCard } from "~/components/public/public-form-card";
 import { Badge } from "~/components/ui/badge";
-import { Card } from "~/components/ui/card";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "~/components/ui/empty";
+import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationNext,
-  PaginationPrevious,
-} from "~/components/ui/pagination";
 import { Skeleton } from "~/components/ui/skeleton";
 import { SiteHeader } from "~/components/marketing/site-header";
 import { SiteFooter } from "~/components/marketing/site-footer";
 import { cn } from "~/lib/utils";
+import { useDebouncedValue } from "~/lib/use-debounce";
 
-const CATEGORIES = [
-  { value: "movies", label: "Movies" },
+const PAGE_SIZE = 6;
+
+const THEME_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "minimal", label: "Minimal" },
+  { value: "retro", label: "Retro" },
   { value: "anime", label: "Anime" },
-  { value: "games", label: "Games" },
-  { value: "startups", label: "Startups" },
-  { value: "tech", label: "Tech" },
-  { value: "os", label: "OS" },
-  { value: "events", label: "Events" },
-  { value: "community", label: "Community" },
+  { value: "neon", label: "Neon" },
+  { value: "nature", label: "Nature" },
 ] as const;
 
-const PAGE_SIZE = 12;
+type ThemeFilter = (typeof THEME_FILTERS)[number]["value"];
 
-type CategoryValue = (typeof CATEGORIES)[number]["value"];
+function isThemeFilter(value: string | null): value is ThemeFilter {
+  return value !== null && THEME_FILTERS.some((theme) => theme.value === value);
+}
+
+function pageFromParams(value: string | null): number {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1;
+}
 
 export function ExplorePage() {
-  const [search, setSearch] = useState("");
-  const deferredSearch = useDeferredValue(search.trim());
-  const [category, setCategory] = useState<CategoryValue | undefined>(undefined);
-  const [featuredOnly, setFeaturedOnly] = useState(false);
-  const [page, setPage] = useState(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchFromUrl = searchParams.get("search") ?? "";
+  const [searchInput, setSearchInput] = useState(searchFromUrl);
+  const debouncedSearch = useDebouncedValue(searchInput.trim(), 350);
+  const themeParam = searchParams.get("theme");
+  const theme: ThemeFilter = isThemeFilter(themeParam) ? themeParam : "all";
+  const page = pageFromParams(searchParams.get("page"));
 
-  const exploreQuery = trpc.public.getExploreForms.useQuery(
-    {
-      page,
-      pageSize: PAGE_SIZE,
-      search: deferredSearch || undefined,
-      category,
-      featured: featuredOnly || undefined,
-    },
-    { placeholderData: keepPreviousData },
-  );
+  useEffect(() => {
+    setSearchInput(searchFromUrl);
+  }, [searchFromUrl]);
 
-  const forms = exploreQuery.data?.forms ?? [];
-  const total = exploreQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-
-  const selectCategory = (value: CategoryValue | undefined) => {
-    setCategory(value);
-    setPage(1);
+  const updateQuery = (
+    updates: Partial<Record<"search" | "theme" | "page", string | undefined>>,
+    replace = false,
+  ) => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        for (const [key, value] of Object.entries(updates)) {
+          if (value === undefined) next.delete(key);
+          else next.set(key, value);
+        }
+        return next;
+      },
+      { replace },
+    );
   };
 
-  const toggleFeatured = () => {
-    setFeaturedOnly((value) => !value);
-    setPage(1);
-  };
+  const exploreQuery = trpc.public.getExploreForms.useQuery({
+    page,
+    limit: PAGE_SIZE,
+    search: debouncedSearch || undefined,
+    theme,
+  });
+  const forms = exploreQuery.data?.items ?? [];
+  const totalCount = exploreQuery.data?.totalCount ?? 0;
+  const totalPages = exploreQuery.data?.totalPages ?? 0;
+
+  useEffect(() => {
+    if (exploreQuery.data && page > Math.max(1, totalPages)) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.set("page", String(Math.max(1, totalPages)));
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [exploreQuery.data, page, totalPages, setSearchParams]);
+
+  const firstItem = totalCount === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const lastItem = Math.min(page * PAGE_SIZE, totalCount);
+  const visiblePages = Array.from({ length: Math.min(5, totalPages) }, (_, index) => {
+    const start = Math.max(1, Math.min(page - 2, totalPages - 4));
+    return start + index;
+  });
 
   return (
     <div className="flex min-h-svh flex-col bg-background">
@@ -88,256 +111,163 @@ export function ExplorePage() {
                 Explore
               </Badge>
               <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
-                Find your next form
+                Explore public forms
               </h1>
               <p className="text-muted-foreground mt-3 text-sm sm:text-base">
-                Browse real forms built by the community. Search, filter by
-                category, and jump straight into filling one out.
+                Discover community-built forms and fill one out in just a few minutes.
               </p>
             </div>
 
             <div className="mx-auto mt-8 max-w-xl">
+              <label htmlFor="explore-search" className="sr-only">
+                Search public forms
+              </label>
               <div className="relative">
                 <Input
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
+                  id="explore-search"
+                  type="search"
+                  value={searchInput}
+                  maxLength={100}
+                  onChange={(event) => {
+                    setSearchInput(event.target.value);
+                    updateQuery(
+                      {
+                        search: event.target.value || undefined,
+                        page: "1",
+                      },
+                      true,
+                    );
                   }}
                   placeholder="Search forms…"
-                  className="h-12 rounded-xl bg-card pr-12"
+                  className="h-12 rounded-xl bg-card pl-11"
                 />
-                <span className="text-muted-foreground absolute right-4 top-1/2 -translate-y-1/2">
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <circle cx="11" cy="11" r="8" />
-                    <path d="m21 21-4.3-4.3" />
-                  </svg>
-                </span>
+                <SearchIcon
+                  className="text-muted-foreground absolute left-4 top-1/2 size-4 -translate-y-1/2"
+                  aria-hidden="true"
+                />
               </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-              <CategoryChip
-                active={category === undefined}
-                onClick={() => selectCategory(undefined)}
-              >
-                All
-              </CategoryChip>
-              {CATEGORIES.map((item) => (
-                <CategoryChip
-                  key={item.value}
-                  active={category === item.value}
-                  onClick={() =>
-                    selectCategory(category === item.value ? undefined : item.value)
-                  }
+              {THEME_FILTERS.map((filter) => (
+                <button
+                  key={filter.value}
+                  type="button"
+                  aria-pressed={theme === filter.value}
+                  onClick={() => updateQuery({ theme: filter.value, page: "1" })}
+                  className={cn(
+                    "focus-visible:ring-ring focus-visible:ring-offset-background text-muted-foreground hover:bg-accent inline-flex h-9 items-center rounded-full border px-4 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none",
+                    theme === filter.value &&
+                      "border-violet-600 bg-violet-600 text-white hover:bg-violet-500",
+                  )}
                 >
-                  {item.label}
-                </CategoryChip>
+                  {filter.label}
+                </button>
               ))}
-              <button
-                type="button"
-                onClick={toggleFeatured}
-                className={cn(
-                  "text-muted-foreground hover:bg-accent flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors",
-                  featuredOnly &&
-                    "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-400",
-                )}
-              >
-                <StarIcon className="size-3.5" />
-                Featured
-              </button>
             </div>
           </div>
         </section>
 
         <section className="mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          <p className="text-muted-foreground mb-5 text-sm" aria-live="polite">
+            Showing {exploreQuery.isLoading ? "…" : `${firstItem}–${lastItem}`} of{" "}
+            {exploreQuery.isLoading ? "…" : totalCount} forms
+          </p>
+
           {exploreQuery.isLoading ? (
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-44 w-full rounded-xl" />
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: PAGE_SIZE }).map((_, index) => (
+                <Skeleton key={index} className="h-64 rounded-xl" />
               ))}
             </div>
           ) : exploreQuery.isError ? (
-            <Empty className="py-20">
-              <EmptyHeader>
-                <EmptyTitle>Failed to load forms</EmptyTitle>
-                <EmptyDescription>
-                  Couldn&apos;t reach the API server. Please try again.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <div className="flex flex-col items-center gap-4 py-20 text-center">
+              <h2 className="text-lg font-semibold">Couldn&apos;t load public forms</h2>
+              <p className="text-muted-foreground text-sm">
+                Please check your connection and try again.
+              </p>
+              <Button variant="outline" onClick={() => void exploreQuery.refetch()}>
+                Try again
+              </Button>
+            </div>
           ) : forms.length === 0 ? (
-            <Empty className="py-20">
-              <EmptyHeader>
-                <EmptyTitle>No forms found</EmptyTitle>
-                <EmptyDescription>
-                  Try a different search term or category.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
+            <div className="flex flex-col items-center gap-2 py-20 text-center">
+              <h2 className="text-lg font-semibold">No forms found</h2>
+              <p className="text-muted-foreground text-sm">
+                Try another search or choose a different theme.
+              </p>
+            </div>
           ) : (
             <>
-              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {forms.map((form) => (
-                  <FormCard
-                    key={form.id}
-                    title={form.title}
-                    description={form.description}
-                    slug={form.slug}
-                    responseCount={form.responseCount}
-                    createdAt={form.createdAt}
-                    isFeatured={form.isFeatured}
-                    primary={form.colors?.primary}
-                    background={form.colors?.background}
-                    category={form.themeCategory}
-                  />
+                  <PublicFormCard key={form.id} form={form} />
                 ))}
               </div>
 
-              <Pagination className="mt-10">
-                <PaginationContent>
-                  <PaginationItem>
-                    <PaginationPrevious
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        if (page > 1) setPage(page - 1);
-                      }}
-                    />
-                  </PaginationItem>
-                  <PaginationItem>
-                    <span className="text-muted-foreground text-sm tabular-nums">
-                      Page {page} of {totalPages}
-                    </span>
-                  </PaginationItem>
-                  <PaginationItem>
-                    <PaginationNext
-                      href="#"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        if (page < totalPages) setPage(page + 1);
-                      }}
-                    />
-                  </PaginationItem>
-                </PaginationContent>
-              </Pagination>
+              {totalPages > 1 && (
+                <nav
+                  className="mt-10 flex flex-wrap items-center justify-center gap-2"
+                  aria-label="Public forms pagination"
+                >
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page <= 1}
+                    onClick={() => updateQuery({ page: String(page - 1) })}
+                  >
+                    Previous
+                  </Button>
+                  {visiblePages.map((pageNumber) => (
+                    <Button
+                      key={pageNumber}
+                      variant={pageNumber === page ? "default" : "outline"}
+                      size="icon-sm"
+                      aria-label={`Page ${pageNumber}`}
+                      aria-current={pageNumber === page ? "page" : undefined}
+                      onClick={() => updateQuery({ page: String(pageNumber) })}
+                    >
+                      {pageNumber}
+                    </Button>
+                  ))}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={page >= totalPages}
+                    onClick={() => updateQuery({ page: String(page + 1) })}
+                  >
+                    Next
+                  </Button>
+                </nav>
+              )}
             </>
           )}
+        </section>
+
+        <section className="border-t border-border/60 bg-white/[0.02]">
+          <div className="mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-5 px-4 py-12 text-center sm:px-6 md:flex-row md:text-left lg:px-8">
+            <div>
+              <h2 className="text-xl font-semibold">Want to publish your own form?</h2>
+              <p className="text-muted-foreground mt-2 text-sm">
+                Create a form, make it public, and share it with the community.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Button asChild className="bg-violet-600 text-white hover:bg-violet-500">
+                <Link to="/login">
+                  Create a free account
+                  <ArrowRightIcon />
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link to="/dashboard">Dashboard</Link>
+              </Button>
+            </div>
+          </div>
         </section>
       </main>
 
       <SiteFooter />
     </div>
   );
-}
-
-function CategoryChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "text-muted-foreground hover:bg-accent h-8 rounded-full border px-3.5 text-sm font-medium transition-colors",
-        active && "bg-primary text-primary-foreground border-transparent",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function FormCard({
-  title,
-  description,
-  slug,
-  responseCount,
-  createdAt,
-  isFeatured,
-  primary,
-  background,
-  category,
-}: {
-  title: string;
-  description?: string | null;
-  slug: string;
-  responseCount: number;
-  createdAt: string;
-  isFeatured: boolean;
-  primary?: string | null;
-  background?: string | null;
-  category?: string | null;
-}) {
-  const accent = primary ?? "#6d28d9";
-  const dark = background ?? "#09090b";
-
-  return (
-    <Link to={`/form/${slug}`} className="group block">
-      <Card className="bg-card relative flex h-full flex-col overflow-hidden rounded-xl border transition-all group-hover:-translate-y-0.5 group-hover:border-violet-500/40 group-hover:shadow-lg group-hover:shadow-violet-500/10">
-        <div
-          className="relative h-20 shrink-0"
-          style={{
-            background: `linear-gradient(135deg, ${accent}55, ${dark}00), linear-gradient(135deg, ${accent}, ${dark})`,
-          }}
-        />
-        {isFeatured && (
-          <Badge className="absolute right-3 top-3 gap-1 bg-amber-500 text-white hover:bg-amber-500">
-            <StarIcon className="size-3" />
-            Featured
-          </Badge>
-        )}
-        <div className="flex flex-1 flex-col gap-3 p-5">
-          <div>
-            <h3 className="font-semibold leading-snug tracking-tight line-clamp-1">
-              {title}
-            </h3>
-            <p className="text-muted-foreground mt-1 text-sm leading-relaxed line-clamp-2">
-              {description || "No description provided."}
-            </p>
-          </div>
-          <div className="mt-auto flex items-center justify-between text-xs">
-            <span className="text-muted-foreground flex items-center gap-1.5">
-              <InboxIcon className="size-3.5" />
-              {responseCount} responses
-            </span>
-            <span className="flex items-center gap-2 text-muted-foreground capitalize">
-              {category && (
-                <span className="rounded-full border px-2 py-0.5 text-[10px]">
-                  {category}
-                </span>
-              )}
-              <span>{formatDate(createdAt)}</span>
-            </span>
-          </div>
-        </div>
-      </Card>
-    </Link>
-  );
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
-  });
 }
