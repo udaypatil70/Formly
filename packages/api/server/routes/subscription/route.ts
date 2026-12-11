@@ -13,11 +13,8 @@ import {
   razorpayConfigured,
   verifyRazorpaySubscriptionSignature,
 } from "../../utils/razorpay";
-import {
-  isEndedStatus,
-  isPaidStatus,
-  reconcileUserSubscription,
-} from "../../utils/subscriptions";
+import { isEndedStatus, isPaidStatus, reconcileUserSubscription } from "../../utils/subscriptions";
+import { getEffectivePlanKey } from "../../utils/plans";
 
 const TAGS = ["Subscriptions"];
 
@@ -29,6 +26,11 @@ const subscriptionOutput = z.object({
   jobTitle: z.string().nullable(),
   planUpdatedAt: z.string().nullable(),
   subscriptionSyncedAt: z.string().nullable(),
+  billingCurrency: z.enum(["INR", "USD"]).nullable(),
+  billingCycle: z.enum(["monthly", "yearly"]).nullable(),
+  planStatus: z.enum(["active", "expired"]),
+  planStartedAt: z.string().nullable(),
+  planExpiresAt: z.string().nullable(),
   razorpayConfigured: z.boolean(),
   proPlanConfigured: z.boolean(),
 });
@@ -45,6 +47,11 @@ async function readSubscriptionView(userId: string): Promise<SubscriptionView> {
   const [row] = await db
     .select({
       plan: usersTable.plan,
+      planStatus: usersTable.planStatus,
+      planExpiresAt: usersTable.planExpiresAt,
+      planStartedAt: usersTable.planStartedAt,
+      billingCycle: usersTable.billingCycle,
+      billingCurrency: usersTable.billingCurrency,
       subscriptionId: usersTable.subscriptionId,
       subscriptionStatus: usersTable.subscriptionStatus,
       company: usersTable.company,
@@ -58,7 +65,16 @@ async function readSubscriptionView(userId: string): Promise<SubscriptionView> {
     .execute();
 
   return {
-    plan: row?.plan ?? "free",
+    plan: row ? getEffectivePlanKey(row) : "free",
+    planStatus:
+      row?.planStatus === "expired" ||
+      Boolean(row?.planExpiresAt && row.planExpiresAt <= new Date())
+        ? "expired"
+        : "active",
+    billingCurrency: row?.billingCurrency ?? null,
+    billingCycle: row?.billingCycle ?? null,
+    planStartedAt: row?.planStartedAt?.toISOString() ?? null,
+    planExpiresAt: row?.planExpiresAt?.toISOString() ?? null,
     subscriptionId: row?.subscriptionId ?? null,
     subscriptionStatus: row?.subscriptionStatus ?? null,
     company: row?.company ?? null,
@@ -150,8 +166,7 @@ export const subscriptionRouter = router({
       if (!razorpayConfigured()) {
         throw new TRPCError({
           code: "SERVICE_UNAVAILABLE",
-          message:
-            "Payments are not configured yet. Please contact support.",
+          message: "Payments are not configured yet. Please contact support.",
         });
       }
       const planId = process.env.RAZORPAY_PRO_PLAN_ID;
@@ -165,6 +180,8 @@ export const subscriptionRouter = router({
       const [row] = await db
         .select({
           plan: usersTable.plan,
+          planStatus: usersTable.planStatus,
+          planExpiresAt: usersTable.planExpiresAt,
           subscriptionId: usersTable.subscriptionId,
           subscriptionStatus: usersTable.subscriptionStatus,
           email: usersTable.email,
@@ -184,6 +201,13 @@ export const subscriptionRouter = router({
           email: row.email,
           name: row.name,
         };
+      }
+      if (row && getEffectivePlanKey(row) !== "free") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "You already have an active plan. Manage your plan from the pricing page instead.",
+        });
       }
 
       const subscription = await createRazorpaySubscription({
@@ -249,6 +273,9 @@ export const subscriptionRouter = router({
         .select({
           id: usersTable.id,
           subscriptionId: usersTable.subscriptionId,
+          plan: usersTable.plan,
+          planStatus: usersTable.planStatus,
+          planExpiresAt: usersTable.planExpiresAt,
         })
         .from(usersTable)
         .where(eq(usersTable.id, ctx.user.id))
@@ -265,22 +292,20 @@ export const subscriptionRouter = router({
       // Fail closed: if Razorpay cannot be reached, the client must not be
       // upgraded on the strength of an unverified claim. The webhook (or a
       // later reconciliation) is the source of truth.
-      const subscription = await fetchRazorpaySubscription(
-        input.subscriptionId,
-      ).catch(() => null);
-      const paid = subscription
-        ? isPaidStatus(subscription.status)
-        : false;
+      const subscription = await fetchRazorpaySubscription(input.subscriptionId).catch(() => null);
+      const paid = subscription ? isPaidStatus(subscription.status) : false;
+      const activated =
+        paid &&
+        (getEffectivePlanKey(row) === "free" ||
+          (row.plan === "pro" && row.subscriptionId === input.subscriptionId));
 
       await db
         .update(usersTable)
         .set({
           subscriptionId: input.subscriptionId,
           subscriptionSyncedAt: new Date(),
-          ...(subscription?.status
-            ? { subscriptionStatus: subscription.status }
-            : {}),
-          ...(paid
+          ...(subscription?.status ? { subscriptionStatus: subscription.status } : {}),
+          ...(activated && getEffectivePlanKey(row) === "free"
             ? {
                 plan: "pro" as const,
                 subscriptionStatus: "active",
@@ -292,7 +317,7 @@ export const subscriptionRouter = router({
         .execute();
 
       return {
-        activated: paid,
+        activated,
         subscriptionStatus: subscription?.status ?? null,
       };
     }),
@@ -306,22 +331,43 @@ export const subscriptionRouter = router({
     .output(z.object({ success: z.boolean() }))
     .mutation(async ({ ctx }) => {
       const [row] = await db
-        .select({ subscriptionId: usersTable.subscriptionId })
+        .select({
+          subscriptionId: usersTable.subscriptionId,
+          subscriptionStatus: usersTable.subscriptionStatus,
+          planStatus: usersTable.planStatus,
+          planExpiresAt: usersTable.planExpiresAt,
+        })
         .from(usersTable)
         .where(eq(usersTable.id, ctx.user.id))
         .limit(1)
         .execute();
 
-      if (row?.subscriptionId) {
-        await cancelRazorpaySubscription(row.subscriptionId).catch(() => {
-          // cancellation can race with Razorpay's own "cancelled" webhook
+      if (
+        !row?.subscriptionId ||
+        isEndedStatus(row.subscriptionStatus) ||
+        !isPaidStatus(row.subscriptionStatus)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "There is no active recurring subscription to cancel.",
         });
       }
 
+      await cancelRazorpaySubscription(row.subscriptionId);
+      const activeOneTimePlan =
+        row.planStatus === "active" && row.planExpiresAt !== null && row.planExpiresAt > new Date();
       await db
         .update(usersTable)
         .set({
-          plan: "free",
+          ...(activeOneTimePlan
+            ? {}
+            : {
+                plan: "free" as const,
+                planStatus: "active" as const,
+                billingCycle: null,
+                planStartedAt: null,
+                planExpiresAt: null,
+              }),
           subscriptionStatus: "cancelled",
           planUpdatedAt: new Date(),
           subscriptionSyncedAt: new Date(),

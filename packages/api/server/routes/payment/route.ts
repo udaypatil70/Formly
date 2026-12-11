@@ -1,33 +1,13 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import {
-  db,
-  eq,
-  and,
-  desc,
-  count,
-  gte,
-  lte,
-  ilike,
-  or,
-  sql,
-  type SQL,
-} from "@repo/db";
-import {
-  fieldsTable,
-  formsTable,
-  formPaymentsTable,
-} from "@repo/db/schema";
+import { db, eq, and, desc, count, gte, lte, ilike, or, sql, type SQL } from "@repo/db";
+import { fieldsTable, formsTable, formPaymentsTable, planPaymentsTable } from "@repo/db/schema";
 import { TRPCError } from "@trpc/server";
 import { toMinorUnits } from "@repo/validators";
 
 import { router, publicProcedure, protectedProcedure } from "../../trpc";
 import { isAdminUser } from "../../utils/admin";
-import {
-  enforceRateLimit,
-  rateLimit,
-  rateLimitKey,
-} from "../../utils/rate-limit";
+import { enforceRateLimit, rateLimit, rateLimitKey } from "../../utils/rate-limit";
 import { verifyPassword } from "../../utils/password";
 import {
   createRazorpayOrder,
@@ -155,8 +135,7 @@ export const paymentRouter = router({
       if (!razorpayConfigured()) {
         throw new TRPCError({
           code: "SERVICE_UNAVAILABLE",
-          message:
-            "Payments are not configured yet. The form owner needs to set up payment keys.",
+          message: "Payments are not configured yet. The form owner needs to set up payment keys.",
         });
       }
 
@@ -193,10 +172,7 @@ export const paymentRouter = router({
         }
       }
 
-      const turnstileOk = await verifyTurnstileToken(
-        input.turnstileToken,
-        ctx.ip ?? undefined,
-      );
+      const turnstileOk = await verifyTurnstileToken(input.turnstileToken, ctx.ip ?? undefined);
       if (!turnstileOk) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -205,9 +181,7 @@ export const paymentRouter = router({
       }
 
       const { fields } = await getFieldsForForm(published.id);
-      const field = fields.find(
-        (f) => f.id === input.fieldId && f.type === "payment",
-      );
+      const field = fields.find((f) => f.id === input.fieldId && f.type === "payment");
       if (!field) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -269,6 +243,55 @@ export const paymentRouter = router({
       };
     }),
 
+  myPlanPayments: protectedProcedure
+    .meta({
+      openapi: { method: "GET", path: "/payments/plans/history", tags: TAGS },
+    })
+    .input(z.undefined())
+    .output(
+      z.array(
+        z.object({
+          id: z.string().uuid(),
+          plan: z.enum(["pro", "enterprise"]),
+          cycle: z.enum(["monthly", "yearly"]),
+          amount: z.number().int(),
+          currency: z.enum(["INR", "USD"]),
+          status: z.enum(["created", "paid", "failed"]),
+          createdAt: z.string(),
+          paidAt: z.string().nullable(),
+        }),
+      ),
+    )
+    .query(async ({ ctx }) => {
+      await enforceRateLimit(rateLimitKey("plan-payment-history", ctx.user.id), {
+        limit: 30,
+        windowMs: 60_000,
+      });
+      const rows = await db
+        .select()
+        .from(planPaymentsTable)
+        .where(eq(planPaymentsTable.userId, ctx.user.id))
+        .orderBy(desc(planPaymentsTable.createdAt))
+        .limit(50)
+        .execute();
+      return rows.flatMap((row) =>
+        row.planId === "free"
+          ? []
+          : [
+              {
+                id: row.id,
+                plan: row.planId,
+                cycle: row.cycle,
+                amount: row.amount,
+                currency: row.currency,
+                status: row.status,
+                createdAt: row.createdAt.toISOString(),
+                paidAt: row.paidAt?.toISOString() ?? null,
+              },
+            ],
+      );
+    }),
+
   /**
    * Payment ledger for a form (owner only).
    *
@@ -289,10 +312,10 @@ export const paymentRouter = router({
       }),
     )
     .query(async ({ ctx, input }) => {
-      await enforceRateLimit(
-        rateLimitKey("payment-list", ctx.user.id),
-        { limit: 60, windowMs: 60_000 },
-      );
+      await enforceRateLimit(rateLimitKey("payment-list", ctx.user.id), {
+        limit: 60,
+        windowMs: 60_000,
+      });
       await assertFormOwner(input.formId, ctx.user.id);
 
       const conditions: SQL[] = [eq(formPaymentsTable.formId, input.formId)];
@@ -336,38 +359,41 @@ export const paymentRouter = router({
           .limit(input.pageSize)
           .offset(offset)
           .execute(),
-        db
-          .select({ total: count() })
-          .from(formPaymentsTable)
-          .where(where)
-          .execute(),
+        db.select({ total: count() }).from(formPaymentsTable).where(where).execute(),
         db
           .select({
             count: count(),
-            paidCount: sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'paid')`.mapWith(
-              Number,
-            ),
-            pendingCount: sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'created')`.mapWith(
-              Number,
-            ),
-            refundedCount: sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'refunded')`.mapWith(
-              Number,
-            ),
-            failedCount: sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'failed')`.mapWith(
-              Number,
-            ),
-            paidAmountPaise: sql<number>`coalesce(sum(${formPaymentsTable.amountPaise}) filter (where ${formPaymentsTable.status} = 'paid'), 0)`.mapWith(
-              Number,
-            ),
-            pendingAmountPaise: sql<number>`coalesce(sum(${formPaymentsTable.amountPaise}) filter (where ${formPaymentsTable.status} = 'created'), 0)`.mapWith(
-              Number,
-            ),
+            paidCount:
+              sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'paid')`.mapWith(
+                Number,
+              ),
+            pendingCount:
+              sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'created')`.mapWith(
+                Number,
+              ),
+            refundedCount:
+              sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'refunded')`.mapWith(
+                Number,
+              ),
+            failedCount:
+              sql<number>`count(*) filter (where ${formPaymentsTable.status} = 'failed')`.mapWith(
+                Number,
+              ),
+            paidAmountPaise:
+              sql<number>`coalesce(sum(${formPaymentsTable.amountPaise}) filter (where ${formPaymentsTable.status} = 'paid'), 0)`.mapWith(
+                Number,
+              ),
+            pendingAmountPaise:
+              sql<number>`coalesce(sum(${formPaymentsTable.amountPaise}) filter (where ${formPaymentsTable.status} = 'created'), 0)`.mapWith(
+                Number,
+              ),
             // Includes partial refunds on rows that are still `paid`. Legacy
             // refunds written before the column existed have a zero refunded
             // amount; fall back to the full amount for those rows.
-            refundedAmountPaise: sql<number>`coalesce(sum(case when ${formPaymentsTable.refundedAmountPaise} > 0 then ${formPaymentsTable.refundedAmountPaise} when ${formPaymentsTable.status} = 'refunded' then ${formPaymentsTable.amountPaise} else 0 end), 0)`.mapWith(
-              Number,
-            ),
+            refundedAmountPaise:
+              sql<number>`coalesce(sum(case when ${formPaymentsTable.refundedAmountPaise} > 0 then ${formPaymentsTable.refundedAmountPaise} when ${formPaymentsTable.status} = 'refunded' then ${formPaymentsTable.amountPaise} else 0 end), 0)`.mapWith(
+                Number,
+              ),
           })
           .from(formPaymentsTable)
           .where(eq(formPaymentsTable.formId, input.formId))
@@ -379,9 +405,7 @@ export const paymentRouter = router({
       return {
         payments: rows.map(({ payment, fieldLabel }) => {
           const metadataLabel =
-            typeof payment.metadata?.fieldLabel === "string"
-              ? payment.metadata.fieldLabel
-              : null;
+            typeof payment.metadata?.fieldLabel === "string" ? payment.metadata.fieldLabel : null;
           return {
             id: payment.id,
             fieldId: payment.fieldId,
@@ -396,9 +420,7 @@ export const paymentRouter = router({
             responseId: payment.responseId ?? null,
             createdAt: payment.createdAt.toISOString(),
             paidAt: payment.paidAt ? payment.paidAt.toISOString() : null,
-            refundedAt: payment.refundedAt
-              ? payment.refundedAt.toISOString()
-              : null,
+            refundedAt: payment.refundedAt ? payment.refundedAt.toISOString() : null,
           };
         }),
         total: Number(countRows[0]?.total ?? 0),
@@ -523,9 +545,7 @@ export const paymentRouter = router({
           razorpayRefundId: refund.id,
           status: fullyRefunded ? "refunded" : "paid",
           refundedAt: new Date(),
-          ...(fullyRefunded
-            ? { metadata: { ...row.payment.metadata, refunded: true } }
-            : {}),
+          ...(fullyRefunded ? { metadata: { ...row.payment.metadata, refunded: true } } : {}),
         })
         .where(
           and(
@@ -540,8 +560,7 @@ export const paymentRouter = router({
       if (!updated) {
         throw new TRPCError({
           code: "CONFLICT",
-          message:
-            "This payment changed while the refund was processed. Refresh and try again.",
+          message: "This payment changed while the refund was processed. Refresh and try again.",
         });
       }
 

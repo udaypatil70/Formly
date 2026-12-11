@@ -1,12 +1,4 @@
-import {
-  pgTable,
-  pgEnum,
-  uuid,
-  varchar,
-  timestamp,
-  boolean,
-  text,
-} from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, uuid, varchar, timestamp, boolean, text } from "drizzle-orm/pg-core";
 
 export const userPlanEnum = pgEnum("user_plan", ["free", "pro", "enterprise"]);
 
@@ -52,3 +44,15 @@ export const usersTable = pgTable("users", {
 
 export type SelectUser = typeof usersTable.$inferSelect;
 export type InsertUser = typeof usersTable.$inferInsert;
+
+/** Effective plan shared by API and auth entitlement checks. */
+export function getEffectiveUserPlan(
+  user: Pick<SelectUser, "plan" | "planStatus" | "planExpiresAt">,
+  now: Date = new Date(),
+): SelectUser["plan"] {
+  if (user.planStatus === "expired") return "free";
+  if (user.planExpiresAt && user.planExpiresAt.getTime() <= now.getTime()) {
+    return "free";
+  }
+  return user.plan;
+}

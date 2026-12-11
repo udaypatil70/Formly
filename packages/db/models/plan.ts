@@ -10,11 +10,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import {
-  billingCurrencyEnum,
-  userPlanEnum,
-  usersTable,
-} from "./user";
+import { billingCurrencyEnum, userPlanEnum, usersTable } from "./user";
 
 /**
  * Boolean capability flags a plan grants. Kept in sync with the feature
@@ -69,8 +65,8 @@ export type PlanLimits = {
 export type PlanEntitlements = PlanLimits & Record<PlanFeature, boolean>;
 
 /**
- * Editable plan catalogue. `key` reuses the `user_plan` enum so a plan row and
- * `users.plan` can never drift apart.
+ * Editable plan catalogue for features and limits. Currency prices live in
+ * `plan_prices`; `key` reuses `user_plan` so plan rows and users cannot drift.
  */
 export const plansTable = pgTable("plans", {
   key: userPlanEnum("key").primaryKey(),
@@ -78,7 +74,7 @@ export const plansTable = pgTable("plans", {
   name: varchar("name", { length: 80 }).notNull(),
   tagline: varchar("tagline", { length: 255 }),
 
-  /** Prices in the currency's minor unit (e.g. cents). `null` = contact sales. */
+  /** Legacy pricing fields. New pricing reads use plan_prices. */
   priceMonthly: integer("price_monthly"),
   priceYearlyPerMonth: integer("price_yearly_per_month"),
   currency: varchar("currency", { length: 3 }).notNull().default("USD"),
@@ -113,12 +109,7 @@ export const planPricesTable = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
   },
-  (table) => [
-    uniqueIndex("plan_prices_plan_id_currency_unique").on(
-      table.planId,
-      table.currency,
-    ),
-  ],
+  (table) => [uniqueIndex("plan_prices_plan_id_currency_unique").on(table.planId, table.currency)],
 );
 
 /**
@@ -141,12 +132,7 @@ export const usageCountersTable = pgTable(
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
   },
-  (table) => [
-    uniqueIndex("usage_counters_owner_id_period_unique").on(
-      table.ownerId,
-      table.period,
-    ),
-  ],
+  (table) => [uniqueIndex("usage_counters_owner_id_period_unique").on(table.ownerId, table.period)],
 );
 
 export type SelectPlan = typeof plansTable.$inferSelect;
