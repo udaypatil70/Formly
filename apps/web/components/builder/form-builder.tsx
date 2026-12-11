@@ -9,12 +9,14 @@ import {
 } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
 import {
+  ArrowLeftIcon,
+  BlocksIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   EyeIcon,
   HistoryIcon,
   Maximize2Icon,
-  MousePointer2Icon,
+  PaletteIcon,
   PlayIcon,
   PlusIcon,
   Redo2Icon,
@@ -24,7 +26,7 @@ import {
   SquareIcon,
   Undo2Icon,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import type { UpdateFieldInput } from "@repo/validators";
 
@@ -42,6 +44,9 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "~/components/ui/sh
 import { FieldCanvas } from "./field-canvas";
 import { FieldPalette, FieldPaletteContent } from "./field-palette";
 import { FieldInspector, FieldInspectorContent } from "./field-inspector";
+import { BuilderDesignPanel } from "./builder-design-panel";
+import { BuilderSettingsPanel } from "./builder-settings-panel";
+import { BuilderSharePanel } from "./builder-share-panel";
 import { PreviewDialog } from "./preview-dialog";
 import { ShareDialog } from "~/components/share/share-dialog";
 import { toUpdateInput, buildPublicForm } from "./utils";
@@ -70,6 +75,18 @@ interface FormBuilderProps {
 }
 
 const MAX_HISTORY = 100;
+type BuilderTab = "build" | "design" | "settings" | "share";
+
+const BUILDER_TABS: { value: BuilderTab; label: string; icon: typeof BlocksIcon }[] = [
+  { value: "build", label: "Build", icon: BlocksIcon },
+  { value: "design", label: "Design", icon: PaletteIcon },
+  { value: "settings", label: "Settings", icon: Settings2Icon },
+  { value: "share", label: "Share", icon: Share2Icon },
+];
+
+function isBuilderTab(value: string | null): value is BuilderTab {
+  return value === "build" || value === "design" || value === "settings" || value === "share";
+}
 
 export function FormBuilder({
   formId,
@@ -79,6 +96,9 @@ export function FormBuilder({
   onVersionRestored,
 }: FormBuilderProps) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const activeTab: BuilderTab = isBuilderTab(requestedTab) ? requestedTab : "build";
   const [meta, setMeta] = useState<FormBuilderMeta>(initialMeta);
   const [theme, setTheme] = useState<BuilderTheme | null>(initialTheme);
   const [fields, setFields] = useState<BuilderField[]>(() =>
@@ -93,6 +113,30 @@ export function FormBuilder({
   const [saving, setSaving] = useState(false);
 
   const selectedField = fields.find((f) => f.id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (!isBuilderTab(requestedTab)) {
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.set("tab", "build");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [requestedTab, setSearchParams]);
+
+  const selectTab = (tab: BuilderTab) => {
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set("tab", tab);
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   // ─── Undo / redo history ─────────────────────────────────
   const pastRef = useRef<BuilderField[][]>([]);
@@ -340,9 +384,7 @@ export function FormBuilder({
     try {
       await formUpdate.mutateAsync({ id: formId, visibility });
       toast.success(
-        visibility === "public"
-          ? "Form is now listed on Explore"
-          : "Form is now unlisted",
+        visibility === "public" ? "Form is now listed on Explore" : "Form is now unlisted",
       );
     } catch (error) {
       setMeta((current) =>
@@ -436,37 +478,61 @@ export function FormBuilder({
     reorderFields(arrayMove(ordered, oldIndex, newIndex));
   };
 
+  const published = meta.status === "published";
+  const fieldSummaries = fields.map((field) => ({
+    id: field.id,
+    label: field.label,
+    type: field.type,
+  }));
+  const changeTheme = (nextTheme: BuilderTheme | null) => {
+    setTheme(nextTheme);
+    void formUpdate
+      .mutateAsync({ id: formId, themeId: nextTheme?.id })
+      .catch((error) => toast.error(error?.message ?? "Failed to save theme"));
+  };
+  const openMobileFieldOptions = () => {
+    if (selectedField) setInspectorOpen(true);
+    else selectTab("settings");
+  };
+
   return (
-    <div className="flex h-screen flex-col">
-      {/* Top bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b px-4">
-        <div className="flex min-w-0 items-center gap-3">
+    <div className="flex h-svh flex-col overflow-hidden">
+      <header className="flex min-h-14 shrink-0 flex-col justify-center gap-1 border-b px-2.5 py-1.5 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-0">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={() => (window.location.href = "/")}
-            aria-label="Back"
+            onClick={() => navigate("/dashboard")}
+            aria-label="Back to dashboard"
           >
-            <Undo2Icon />
+            <ArrowLeftIcon />
           </Button>
-          <input
-            value={meta.title}
-            onChange={(e) => updateMeta({ title: e.target.value })}
-            className="min-w-0 flex-1 border-none bg-transparent text-lg font-semibold outline-none md:w-80"
-            placeholder="Untitled form"
-          />
-          <span className="hidden items-center gap-1.5 text-xs text-muted-foreground md:flex">
+          <span className="min-w-0 max-w-[28vw] truncate text-sm font-semibold sm:max-w-xs sm:text-base">
+            {meta.title || "Untitled form"}
+          </span>
+          <span
+            className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+            title={saving || isDirty ? "Saving changes" : "All changes saved"}
+            aria-label={saving || isDirty ? "Saving changes" : "All changes saved"}
+          >
             {saving || isDirty ? (
               <>
-                <SaveIcon className="size-3.5" /> Saving…
+                <SaveIcon className="size-3.5" />
+                <span className="hidden sm:inline">Saving…</span>
               </>
             ) : (
-              "Saved"
+              <>
+                <CheckCircle2Icon className="size-3.5" />
+                <span className="hidden sm:inline">Saved</span>
+              </>
             )}
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1.5">
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
             onClick={undo}
@@ -477,6 +543,7 @@ export function FormBuilder({
             <Undo2Icon />
           </Button>
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
             onClick={redo}
@@ -486,52 +553,8 @@ export function FormBuilder({
           >
             <Redo2Icon />
           </Button>
-          <StatusBadge status={meta.status} />
-          {meta.status === "published" ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="border-emerald-500/40 bg-emerald-500/10 text-emerald-500 hover:text-emerald-400"
-                >
-                  <CheckCircle2Icon />
-                  Published
-                  <ChevronDownIcon className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => navigate(`/form/${meta.slug}`)}>
-                  <EyeIcon />
-                  View live
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled={publishBusy} onClick={() => void togglePublish(false)}>
-                  <SquareIcon />
-                  Unpublish
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() => void togglePublish(true)}
-              disabled={publishBusy}
-              className="bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
-            >
-              <PlayIcon />
-              {publishMutation.isPending ? "Publishing…" : "Publish"}
-            </Button>
-          )}
           <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShareOpen(true)}
-            aria-label="Share form"
-          >
-            <Share2Icon /> Share
-          </Button>
-          <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
             onClick={() => setHistoryOpen(true)}
@@ -540,74 +563,223 @@ export function FormBuilder({
           >
             <HistoryIcon />
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
-            <Maximize2Icon /> Preview
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={publishBusy}
+                aria-label={`Form status: ${published ? "Published" : "Draft"}`}
+                className={
+                  published
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:text-emerald-300"
+                    : "border-amber-500/30 bg-amber-500/[0.06] text-amber-300 hover:text-amber-200"
+                }
+              >
+                {published ? <CheckCircle2Icon /> : <PlayIcon />}
+                <span className="hidden sm:inline">{published ? "Published" : "Draft"}</span>
+                <ChevronDownIcon className="size-3.5" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {published ? (
+                <>
+                  <DropdownMenuItem onClick={() => navigate(`/form/${meta.slug}`)}>
+                    <EyeIcon /> View live
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={publishBusy}
+                    onClick={() => void togglePublish(false)}
+                  >
+                    <SquareIcon /> Unpublish
+                  </DropdownMenuItem>
+                </>
+              ) : (
+                <DropdownMenuItem disabled={publishBusy} onClick={() => void togglePublish(true)}>
+                  <PlayIcon /> {publishMutation.isPending ? "Publishing…" : "Publish"}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setPreviewOpen(true)}
+            aria-label="Preview"
+            title="Preview"
+          >
+            <Maximize2Icon />
+            <span className="hidden sm:inline">Preview</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => selectTab("share")}
+            className="bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
+          >
+            <Share2Icon />
+            <span className="hidden sm:inline">Share</span>
           </Button>
         </div>
       </header>
 
-      {/* 3-panel layout */}
-      <DndContext
-        sensors={sensors}
-        onDragStart={onDragStart}
-        onDragEnd={onDragEnd}
-        onDragCancel={() => setDragType(null)}
+      <nav
+        aria-label="Builder sections"
+        className="hidden h-12 shrink-0 items-center gap-1 border-b px-4 md:flex"
       >
-        <div className="flex min-h-0 flex-1">
-          <FieldPalette onAdd={addField} />
-          <FieldCanvas
-            fields={fields}
-            selectedId={selectedId}
-            onSelect={setSelectedId}
-            onDelete={deleteField}
-            onDuplicate={duplicateField}
-            selectedIds={multiSelected}
-            onToggleSelected={toggleSelected}
-            onClearSelected={() => setMultiSelected(new Set())}
-            onDeleteSelected={deleteSelected}
-          />
-          <FieldInspector
-            key={selectedField?.id ?? "none"}
-            field={selectedField}
-            fields={fields.map((f) => ({ id: f.id, label: f.label, type: f.type }))}
-            theme={theme}
-            meta={meta}
-            onUpdateMeta={updateMeta}
-            onSettingsChange={updateSettings}
-            onThemeChange={(t) => {
-              setTheme(t);
-              void formUpdate.mutateAsync({ id: formId, themeId: t?.id }).catch(() => undefined);
-            }}
-            onUpdate={updateField}
-            onDelete={deleteField}
-          />
-        </div>
-        {dragType ? (
-          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
-            <div className="rounded-md border bg-background px-4 py-2 text-sm text-muted-foreground shadow-lg">
-              Drop to add a {dragType.replace("_", " ")} field
+        {BUILDER_TABS.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            aria-current={activeTab === value ? "page" : undefined}
+            onClick={() => selectTab(value)}
+            className={`inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              activeTab === value
+                ? "bg-violet-500/15 font-medium text-violet-200"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <Icon className="size-4" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <main className="min-h-0 flex-1">
+        {activeTab === "build" ? (
+          <div id="builder-panel" role="tabpanel" className="flex h-full min-h-0 flex-col">
+            <DndContext
+              sensors={sensors}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              onDragCancel={() => setDragType(null)}
+            >
+              <div className="flex min-h-0 flex-1">
+                <FieldPalette onAdd={addField} />
+                <FieldCanvas
+                  fields={fields}
+                  selectedId={selectedId}
+                  selectedIds={multiSelected}
+                  meta={{ title: meta.title, description: meta.description }}
+                  settings={meta.settings ?? {}}
+                  onSelect={setSelectedId}
+                  onToggleSelected={toggleSelected}
+                  onClearSelected={() => setMultiSelected(new Set())}
+                  onDelete={deleteField}
+                  onDuplicate={duplicateField}
+                  onDeleteSelected={deleteSelected}
+                  onUpdateField={updateField}
+                  onUpdateMeta={updateMeta}
+                  onSettingsChange={updateSettings}
+                  onAddQuestion={() => addField("short_text")}
+                />
+                <FieldInspector
+                  key={selectedField?.id ?? "none"}
+                  field={selectedField}
+                  fields={fieldSummaries}
+                  theme={theme}
+                  meta={meta}
+                  onUpdateMeta={updateMeta}
+                  onSettingsChange={updateSettings}
+                  onThemeChange={changeTheme}
+                  onUpdate={updateField}
+                  onDelete={deleteField}
+                  onOpenSettings={() => selectTab("settings")}
+                />
+              </div>
+              {dragType ? (
+                <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+                  <div className="rounded-md border bg-background px-4 py-2 text-sm text-muted-foreground shadow-lg">
+                    Drop to add a {dragType.replace("_", " ")} field
+                  </div>
+                </div>
+              ) : null}
+            </DndContext>
+
+            <div className="flex items-center gap-2 border-t bg-background px-4 py-2.5 lg:hidden">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <PlusIcon /> Add field
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                onClick={openMobileFieldOptions}
+              >
+                <Settings2Icon />
+                {selectedField ? "Edit field" : "Settings"}
+              </Button>
             </div>
           </div>
         ) : null}
-      </DndContext>
 
-      {/* Mobile action bar */}
-      <div className="flex items-center gap-2 border-t bg-background px-4 py-2.5 lg:hidden">
-        <Button variant="outline" size="sm" className="flex-1" onClick={() => setPaletteOpen(true)}>
-          <PlusIcon /> Add field
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="flex-1"
-          onClick={() => setInspectorOpen(true)}
-        >
-          <Settings2Icon />
-          {selectedField ? "Edit field" : "Form settings"}
-        </Button>
-      </div>
+        {activeTab === "design" ? (
+          <div id="builder-panel" role="tabpanel" className="h-full">
+            <BuilderDesignPanel
+              meta={meta}
+              theme={theme}
+              onThemeChange={changeTheme}
+              onSettingsChange={updateSettings}
+            />
+          </div>
+        ) : null}
 
-      {/* Mobile sheets */}
+        {activeTab === "settings" ? (
+          <div id="builder-panel" role="tabpanel" className="h-full">
+            <BuilderSettingsPanel
+              meta={meta}
+              fields={fieldSummaries}
+              onSettingsChange={updateSettings}
+            />
+          </div>
+        ) : null}
+
+        {activeTab === "share" ? (
+          <div id="builder-panel" role="tabpanel" className="h-full">
+            <BuilderSharePanel
+              meta={meta}
+              onUpdateMeta={updateMeta}
+              onVisibilityChange={updateVisibility}
+              onOpenShareTools={() => setShareOpen(true)}
+            />
+          </div>
+        ) : null}
+      </main>
+
+      <nav
+        aria-label="Builder sections"
+        className="grid shrink-0 grid-cols-4 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden"
+      >
+        {BUILDER_TABS.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            aria-current={activeTab === value ? "page" : undefined}
+            onClick={() => selectTab(value)}
+            className={`flex min-h-14 flex-col items-center justify-center gap-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+              activeTab === value
+                ? "bg-violet-500/10 font-medium text-violet-200"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <Icon className="size-4" />
+            {label}
+          </button>
+        ))}
+      </nav>
+
       <Sheet open={paletteOpen} onOpenChange={setPaletteOpen}>
         <SheetContent side="bottom" className="max-h-[75svh] overflow-y-auto">
           <SheetHeader>
@@ -622,28 +794,30 @@ export function FormBuilder({
         </SheetContent>
       </Sheet>
 
-      <Sheet open={inspectorOpen} onOpenChange={setInspectorOpen}>
+      <Sheet open={inspectorOpen && Boolean(selectedField)} onOpenChange={setInspectorOpen}>
         <SheetContent side="bottom" className="max-h-[85svh] overflow-hidden">
           <SheetHeader>
-            <SheetTitle>{selectedField ? "Field settings" : "Form settings"}</SheetTitle>
+            <SheetTitle>Field options</SheetTitle>
           </SheetHeader>
-          <div className="min-h-0 flex-1">
-            <FieldInspectorContent
-              key={selectedField?.id ?? "none"}
-              field={selectedField}
-              fields={fields.map((f) => ({ id: f.id, label: f.label, type: f.type }))}
-              theme={theme}
-              meta={meta}
-              onUpdateMeta={updateMeta}
-              onSettingsChange={updateSettings}
-              onThemeChange={(t) => {
-                setTheme(t);
-                void formUpdate.mutateAsync({ id: formId, themeId: t?.id }).catch(() => undefined);
-              }}
-              onUpdate={updateField}
-              onDelete={deleteField}
-            />
-          </div>
+          {selectedField ? (
+            <div className="min-h-0 flex-1">
+              <FieldInspectorContent
+                key={selectedField.id}
+                field={selectedField}
+                fields={fieldSummaries}
+                theme={theme}
+                meta={meta}
+                onUpdateMeta={updateMeta}
+                onSettingsChange={updateSettings}
+                onThemeChange={changeTheme}
+                onUpdate={updateField}
+                onDelete={(id) => {
+                  deleteField(id);
+                  setInspectorOpen(false);
+                }}
+              />
+            </div>
+          ) : null}
         </SheetContent>
       </Sheet>
 
@@ -670,22 +844,6 @@ export function FormBuilder({
         onRestored={onVersionRestored ?? (() => undefined)}
       />
     </div>
-  );
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    published: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-    unpublished: "bg-amber-500/15 text-amber-400 border-amber-500/30",
-    draft: "bg-muted text-muted-foreground border-border",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium capitalize ${styles[status] ?? ""}`}
-    >
-      <MousePointer2Icon className="mr-1 size-3" />
-      {status}
-    </span>
   );
 }
 

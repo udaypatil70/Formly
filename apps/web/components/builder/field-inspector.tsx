@@ -36,6 +36,7 @@ interface FieldInspectorProps {
   onThemeChange: (t: BuilderTheme | null) => void;
   onUpdate: (id: string, patch: Partial<BuilderField>) => void;
   onDelete: (id: string) => void;
+  onOpenSettings?: () => void;
 }
 
 const slugify = (value: string) =>
@@ -90,23 +91,36 @@ export function FieldInspector({
   onThemeChange,
   onUpdate,
   onDelete,
+  onOpenSettings,
 }: FieldInspectorProps) {
   return (
     <aside className="hidden w-72 shrink-0 flex-col border-l lg:flex">
       <div className="flex h-12 shrink-0 items-center border-b px-4 text-sm font-medium">
-        {field ? "Field settings" : "Form settings"}
+        Field options
       </div>
-      <FieldInspectorContent
-        field={field}
-        fields={fields}
-        theme={theme}
-        meta={meta}
-        onUpdateMeta={onUpdateMeta}
-        onSettingsChange={onSettingsChange}
-        onThemeChange={onThemeChange}
-        onUpdate={onUpdate}
-        onDelete={onDelete}
-      />
+      {field ? (
+        <FieldInspectorContent
+          field={field}
+          fields={fields}
+          theme={theme}
+          meta={meta}
+          onUpdateMeta={onUpdateMeta}
+          onSettingsChange={onSettingsChange}
+          onThemeChange={onThemeChange}
+          onUpdate={onUpdate}
+          onDelete={onDelete}
+        />
+      ) : (
+        <div className="flex flex-1 flex-col items-start justify-center gap-3 p-5">
+          <p className="text-sm font-medium">Select a question to edit it</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Field-specific options will appear here. Form-wide behavior lives in Settings.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => onOpenSettings?.()}>
+            Open Settings
+          </Button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -1261,7 +1275,7 @@ function FormSettings({
 
       <Separator />
 
-      <ThemeSection themes={themes} selected={theme} meta={meta} onSelect={onThemeChange} />
+      <ThemeSection themes={themes} selected={theme} onSelect={onThemeChange} />
 
       <Separator />
 

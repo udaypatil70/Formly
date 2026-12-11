@@ -6,15 +6,13 @@ import {
   Paintbrush2Icon,
   PencilIcon,
   PlusIcon,
+  SearchIcon,
   Trash2Icon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { trpc } from "~/trpc/client";
-import type {
-  BuilderTheme,
-  BuilderThemeBackground,
-} from "~/lib/builder-types";
+import type { BuilderTheme, BuilderThemeBackground } from "~/lib/builder-types";
 import {
   DEFAULT_THEME_COLORS,
   THEME_FONTS,
@@ -40,12 +38,10 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
-import type { FormBuilderMeta } from "./form-builder";
 
 interface ThemeSectionProps {
   themes: BuilderTheme[];
   selected: BuilderTheme | null;
-  meta: FormBuilderMeta;
   onSelect: (theme: BuilderTheme | null) => void;
 }
 
@@ -71,15 +67,13 @@ const CATEGORY_VALUES = [
 ] as const;
 type CategoryValue = (typeof CATEGORY_VALUES)[number];
 
-export function ThemeSection({
-  themes,
-  selected,
-  meta,
-  onSelect,
-}: ThemeSectionProps) {
+export function ThemeSection({ themes, selected, onSelect }: ThemeSectionProps) {
   const [editing, setEditing] = useState<
     { mode: "create" } | { mode: "edit"; theme: BuilderTheme } | null
   >(null);
+  const [allThemesOpen, setAllThemesOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState<string>("all");
   const session = trpc.auth.getSession.useQuery();
   const utils = trpc.useUtils();
   const duplicate = trpc.theme.duplicate.useMutation();
@@ -87,9 +81,16 @@ export function ThemeSection({
   const userId = session.data?.user?.id;
   const builtIn = themes.filter((t) => !t.ownerId);
   const mine = themes.filter((t) => t.ownerId === userId);
-  const community = themes.filter(
-    (t) => t.ownerId && t.ownerId !== userId && t.isPublic,
-  );
+  const community = themes.filter((t) => t.ownerId && t.ownerId !== userId && t.isPublic);
+  const allThemes = [...builtIn, ...mine, ...community];
+  const query = search.trim().toLowerCase();
+  const filteredThemes = allThemes.filter((theme) => {
+    const matchesSearch = `${theme.name ?? ""} ${theme.category ?? ""}`
+      .toLowerCase()
+      .includes(query);
+    const matchesCategory = category === "all" || theme.category === category;
+    return matchesSearch && matchesCategory;
+  });
   const duplicateTheme = async (theme: BuilderTheme) => {
     if (!theme.id) return;
     try {
@@ -105,74 +106,90 @@ export function ThemeSection({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <Label>Theme</Label>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setEditing({ mode: "create" })}
-        >
+        <Label>Popular themes</Label>
+        <Button variant="outline" size="sm" onClick={() => setEditing({ mode: "create" })}>
           <PlusIcon /> Custom
         </Button>
       </div>
 
-      <ThemePreviewCard theme={selected} title={meta.title} />
-
-      {mine.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            My themes
-          </span>
-          <div className="grid grid-cols-2 gap-2">
-            {mine.map((t) => (
-              <ThemeSwatch
-                key={t.id}
-                theme={t}
-                active={selected?.id === t.id}
-                onSelect={(th) => onSelect(th)}
-                onEdit={() => setEditing({ mode: "edit", theme: t })}
-                onDuplicate={() => void duplicateTheme(t)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          Built-in themes
-        </span>
-        <div className="grid grid-cols-2 gap-2">
-          {builtIn.map((t) => (
-            <ThemeSwatch
-              key={t.id}
-              theme={t}
-              active={selected?.id === t.id}
-              onSelect={(th) => onSelect(th)}
-              onEdit={undefined}
-              onDuplicate={() => void duplicateTheme(t)}
-            />
-          ))}
-        </div>
+      <div className="grid grid-cols-2 gap-2">
+        {builtIn.slice(0, 6).map((theme) => (
+          <ThemeSwatch
+            key={theme.id}
+            theme={theme}
+            active={selected?.id === theme.id}
+            onSelect={(next) => onSelect(next)}
+            onEdit={undefined}
+            onDuplicate={() => void duplicateTheme(theme)}
+          />
+        ))}
       </div>
 
-      {community.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            Community marketplace
-          </span>
-          <div className="grid grid-cols-2 gap-2">
-            {community.map((t) => (
-              <ThemeSwatch
-                key={t.id}
-                theme={t}
-                active={selected?.id === t.id}
-                onSelect={(th) => onSelect(th)}
-                onDuplicate={() => void duplicateTheme(t)}
-              />
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        onClick={() => setAllThemesOpen(true)}
+      >
+        See all themes
+      </Button>
+
+      <Dialog open={allThemesOpen} onOpenChange={setAllThemesOpen}>
+        <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>All themes</DialogTitle>
+            <DialogDescription>Browse built-in, custom, and community themes.</DialogDescription>
+          </DialogHeader>
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search themes"
+              aria-label="Search themes"
+              className="pl-9"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2" aria-label="Theme categories">
+            {["all", ...CATEGORY_VALUES].map((value) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={category === value ? "default" : "outline"}
+                onClick={() => setCategory(value)}
+                aria-pressed={category === value}
+              >
+                {value === "all" ? "All" : CATEGORY_LABELS[value]}
+              </Button>
             ))}
           </div>
-        </div>
-      ) : null}
+          {filteredThemes.length ? (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {filteredThemes.map((theme) => (
+                <ThemeSwatch
+                  key={theme.id}
+                  theme={theme}
+                  active={selected?.id === theme.id}
+                  onSelect={(next) => {
+                    onSelect(next);
+                    setAllThemesOpen(false);
+                  }}
+                  onEdit={
+                    theme.ownerId === userId ? () => setEditing({ mode: "edit", theme }) : undefined
+                  }
+                  onDuplicate={() => void duplicateTheme(theme)}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+              No themes match your search.
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {editing ? (
         <ThemeEditorDialog
@@ -217,10 +234,7 @@ function ThemeSwatch({
         )}
         onClick={() => onSelect(theme)}
       >
-        <span
-          className="h-7 w-full rounded"
-          style={{ background: swatchGradient(theme) }}
-        />
+        <span className="h-7 w-full rounded" style={{ background: swatchGradient(theme) }} />
         <span className="truncate text-xs">
           {theme.name}
           {theme.category ? (
@@ -264,13 +278,7 @@ function ThemeSwatch({
 }
 
 /** Scaled-down preview of the public form using the live theme values. */
-export function ThemePreviewCard({
-  theme,
-  title,
-}: {
-  theme: BuilderTheme | null;
-  title: string;
-}) {
+export function ThemePreviewCard({ theme, title }: { theme: BuilderTheme | null; title: string }) {
   const colors = theme?.colors ?? DEFAULT_THEME_COLORS;
   const font = fontFamilyFor(theme?.font);
 
@@ -297,10 +305,7 @@ export function ThemePreviewCard({
               />
             ))}
           </div>
-          <div
-            className="mt-1 h-7 w-full rounded-md"
-            style={{ backgroundColor: colors.primary }}
-          />
+          <div className="mt-1 h-7 w-full rounded-md" style={{ backgroundColor: colors.primary }} />
         </div>
       </div>
     </div>
@@ -334,9 +339,7 @@ function ThemeEditorDialog({
     text: initial?.colors.text ?? DEFAULT_THEME_COLORS.text,
   });
   const bg = initial?.background;
-  const [bgMode, setBgMode] = useState<BackgroundMode>(
-    bg?.type ?? "none",
-  );
+  const [bgMode, setBgMode] = useState<BackgroundMode>(bg?.type ?? "none");
   const [solidColor, setSolidColor] = useState(bg?.type === "solid" ? bg.color : "");
   const [gradFrom, setGradFrom] = useState(bg?.type === "gradient" ? bg.from : "");
   const [gradTo, setGradTo] = useState(bg?.type === "gradient" ? bg.to : "");
@@ -355,13 +358,9 @@ function ThemeEditorDialog({
       case "solid":
         return solidColor ? { type: "solid", color: solidColor } : undefined;
       case "gradient":
-        return gradFrom && gradTo
-          ? { type: "gradient", from: gradFrom, to: gradTo }
-          : undefined;
+        return gradFrom && gradTo ? { type: "gradient", from: gradFrom, to: gradTo } : undefined;
       case "image":
-        return imageUrl.trim()
-          ? { type: "image", url: imageUrl.trim() }
-          : undefined;
+        return imageUrl.trim() ? { type: "image", url: imageUrl.trim() } : undefined;
       default:
         return undefined;
     }
@@ -417,7 +416,11 @@ function ThemeEditorDialog({
       });
       await utils.theme.getAll.invalidate();
       onSaved(mapTheme(saved));
-      toast.success(saved.isPublic ? "Theme published to the marketplace" : "Theme removed from the marketplace");
+      toast.success(
+        saved.isPublic
+          ? "Theme published to the marketplace"
+          : "Theme removed from the marketplace",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not update theme sharing");
     }
@@ -518,23 +521,21 @@ function ThemeEditorDialog({
           <div className="flex flex-col gap-1.5">
             <Label>Background</Label>
             <div className="flex flex-wrap gap-1.5">
-              {(["none", "solid", "gradient", "image"] as BackgroundMode[]).map(
-                (m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setBgMode(m)}
-                    className={cn(
-                      "rounded-md border px-2.5 py-1 text-xs capitalize transition-colors",
-                      bgMode === m
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:bg-accent",
-                    )}
-                  >
-                    {m === "none" ? "None" : m}
-                  </button>
-                ),
-              )}
+              {(["none", "solid", "gradient", "image"] as BackgroundMode[]).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setBgMode(m)}
+                  className={cn(
+                    "rounded-md border px-2.5 py-1 text-xs capitalize transition-colors",
+                    bgMode === m
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-accent",
+                  )}
+                >
+                  {m === "none" ? "None" : m}
+                </button>
+              ))}
             </div>
             {bgMode === "solid" && (
               <ColorField label="Solid color" value={solidColor} onChange={setSolidColor} />
@@ -636,18 +637,16 @@ function swatchGradient(theme: BuilderTheme): string {
   return `linear-gradient(135deg, ${c.primary}, ${c.surface})`;
 }
 
-export function mapTheme(
-  t: {
-    id: string;
-    name: string;
-    category: string;
-    font?: string | null;
-    colors: BuilderTheme["colors"];
-    background?: BuilderThemeBackground | null;
-    ownerId?: string | null;
-    isPublic?: boolean;
-  },
-): BuilderTheme {
+export function mapTheme(t: {
+  id: string;
+  name: string;
+  category: string;
+  font?: string | null;
+  colors: BuilderTheme["colors"];
+  background?: BuilderThemeBackground | null;
+  ownerId?: string | null;
+  isPublic?: boolean;
+}): BuilderTheme {
   return {
     id: t.id,
     name: t.name,
