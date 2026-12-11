@@ -176,6 +176,13 @@
       "when": 1792774300000,
       "tag": "0024_schema_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796994362715,
+      "tag": "0025_sweet_vivisector",
+      "breakpoints": true
     }
   ]
 }

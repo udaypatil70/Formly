@@ -10,7 +10,11 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import { userPlanEnum, usersTable } from "./user";
+import {
+  billingCurrencyEnum,
+  userPlanEnum,
+  usersTable,
+} from "./user";
 
 /**
  * Boolean capability flags a plan grants. Kept in sync with the feature
@@ -94,6 +98,30 @@ export const plansTable = pgTable("plans", {
 });
 
 /**
+ * Prices are stored in the currency's smallest unit: paise for INR and cents
+ * for USD. These rows are the only source used to create plan orders.
+ */
+export const planPricesTable = pgTable(
+  "plan_prices",
+  {
+    planId: userPlanEnum("plan_id")
+      .notNull()
+      .references(() => plansTable.key, { onDelete: "cascade" }),
+    currency: billingCurrencyEnum("currency").notNull(),
+    monthlyAmount: integer("monthly_amount").notNull(),
+    yearlyTotalAmount: integer("yearly_total_amount").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("plan_prices_plan_id_currency_unique").on(
+      table.planId,
+      table.currency,
+    ),
+  ],
+);
+
+/**
  * Per-owner monthly counters. One row per (owner, YYYY-MM) kept up to date with
  * an atomic upsert so quota checks never need a COUNT(*) over the responses
  * table on the public submit path.
@@ -123,5 +151,7 @@ export const usageCountersTable = pgTable(
 
 export type SelectPlan = typeof plansTable.$inferSelect;
 export type InsertPlan = typeof plansTable.$inferInsert;
+export type SelectPlanPrice = typeof planPricesTable.$inferSelect;
+export type InsertPlanPrice = typeof planPricesTable.$inferInsert;
 export type SelectUsageCounter = typeof usageCountersTable.$inferSelect;
 export type InsertUsageCounter = typeof usageCountersTable.$inferInsert;
