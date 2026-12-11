@@ -25,6 +25,9 @@ const LandingPage = lazy(() =>
 const PricingPage = lazy(() =>
   import("~/pages/pricing-page").then((m) => ({ default: m.PricingPage })),
 );
+const CheckoutPage = lazy(() =>
+  import("~/pages/checkout-page").then((m) => ({ default: m.CheckoutPage })),
+);
 const DocsPage = lazy(() => import("~/pages/docs-page").then((m) => ({ default: m.DocsPage })));
 const ExplorePage = lazy(() =>
   import("~/pages/explore-page").then((m) => ({ default: m.ExplorePage })),
@@ -84,6 +87,14 @@ export function App() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/pricing" element={<PricingPage />} />
+        <Route
+          path="/checkout"
+          element={
+            <RequireAuth>
+              <CheckoutPage />
+            </RequireAuth>
+          }
+        />
         <Route path="/docs" element={<DocsPage />} />
         <Route path="/explore" element={<ExplorePage />} />
         <Route path="/templates" element={<TemplatesPage />} />

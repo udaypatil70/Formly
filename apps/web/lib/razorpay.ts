@@ -4,6 +4,12 @@ export interface RazorpaySubscriptionHandlerResponse {
   razorpay_signature: string;
 }
 
+export interface RazorpayOrderHandlerResponse {
+  razorpay_payment_id: string;
+  razorpay_order_id: string;
+  razorpay_signature: string;
+}
+
 export interface RazorpayCheckoutOptions {
   key: string;
   subscription_id: string;
@@ -16,8 +22,31 @@ export interface RazorpayCheckoutOptions {
   modal?: { ondismiss?: () => void };
 }
 
+export interface RazorpayOrderCheckoutOptions {
+  key: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description?: string;
+  image?: string;
+  prefill?: { name?: string; email?: string; contact?: string };
+  theme?: { color?: string };
+  handler: (response: RazorpayOrderHandlerResponse) => void;
+  modal?: { ondismiss?: () => void };
+}
+
+interface RazorpayCheckoutInstance {
+  open(): void;
+  on(
+    event: "payment.failed",
+    handler: (response: { error?: { description?: string } }) => void,
+  ): void;
+}
+
 interface RazorpayConstructor {
-  new (options: RazorpayCheckoutOptions): { open(): void };
+  new (options: RazorpayCheckoutOptions): RazorpayCheckoutInstance;
+  new (options: RazorpayOrderCheckoutOptions): RazorpayCheckoutInstance;
 }
 
 let checkoutScriptPromise: Promise<RazorpayConstructor> | null = null;

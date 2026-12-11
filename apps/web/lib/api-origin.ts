@@ -17,9 +17,9 @@ export function getAuthEndpoints() {
     signUp: `${getApiOrigin()}/auth/sign-up/email`,
     signOut: `${getApiOrigin()}/auth/sign-out`,
     /** Redirect the browser to the social provider's sign-in flow. */
-    social: (provider: "google") =>
+    social: (provider: "google", callbackURL?: string) =>
       `${getApiOrigin()}/auth/sign-in/social?provider=${provider}&callbackURL=${encodeURIComponent(
-        `${window.location.origin}/login`,
+        callbackURL ?? `${window.location.origin}/login`,
       )}`,
   };
 }

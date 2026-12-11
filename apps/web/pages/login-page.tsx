@@ -23,6 +23,20 @@ import { Spinner } from "~/components/ui/spinner";
 
 type Mode = "sign-in" | "sign-up";
 
+function getSafeReturnTo(searchParams: URLSearchParams): string | null {
+  const candidate = searchParams.get("returnTo");
+  if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) {
+    return null;
+  }
+  try {
+    const target = new URL(candidate, window.location.origin);
+    if (target.origin !== window.location.origin) return null;
+    return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    return null;
+  }
+}
+
 const TURNSTILE_SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "";
 
 export function LoginPage() {
@@ -53,12 +67,13 @@ export function LoginPage() {
 
   const homeFor = (user?: { role?: "admin" | "user" } | null) =>
     user?.role === "admin" ? "/admin" : "/dashboard";
+  const returnTo = getSafeReturnTo(searchParams);
 
   useEffect(() => {
     if (session.data?.user) {
-      navigate(homeFor(session.data.user), { replace: true });
+      navigate(returnTo ?? homeFor(session.data.user), { replace: true });
     }
-  }, [session.data?.user, navigate]);
+  }, [session.data?.user, navigate, returnTo]);
 
   useEffect(() => {
     if (handledQuery.current) return;
@@ -78,7 +93,9 @@ export function LoginPage() {
 
   const handleGoogleSignIn = () => {
     setGoogleLoading(true);
-    window.location.href = getAuthEndpoints().social("google");
+    const callbackURL = new URL("/login", window.location.origin);
+    if (returnTo) callbackURL.searchParams.set("returnTo", returnTo);
+    window.location.href = getAuthEndpoints().social("google", callbackURL.toString());
   };
 
   const handleSsoSignIn = async () => {
@@ -96,7 +113,11 @@ export function LoginPage() {
         body: JSON.stringify({
           email: email.trim(),
           providerType: "saml",
-          callbackURL: `${window.location.origin}/login?sso=1`,
+          callbackURL: (() => {
+            const callback = new URL("/login?sso=1", window.location.origin);
+            if (returnTo) callback.searchParams.set("returnTo", returnTo);
+            return callback.toString();
+          })(),
         }),
       });
       const body = (await response.json().catch(() => null)) as {
@@ -148,7 +169,11 @@ export function LoginPage() {
               name: name.trim(),
               email: email.trim(),
               password,
-              callbackURL: `${window.location.origin}/login?verified=1`,
+              callbackURL: (() => {
+                const callback = new URL("/login?verified=1", window.location.origin);
+                if (returnTo) callback.searchParams.set("returnTo", returnTo);
+                return callback.toString();
+              })(),
             };
 
       const response = await fetch(url, {
@@ -200,7 +225,7 @@ export function LoginPage() {
       }
 
       const next = await session.refetch();
-      navigate(homeFor(next.data?.user), { replace: true });
+      navigate(returnTo ?? homeFor(next.data?.user), { replace: true });
     } catch {
       setError("Couldn't reach the API server. Is it running?");
       setTurnstileToken("");
