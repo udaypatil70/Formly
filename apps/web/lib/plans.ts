@@ -4,6 +4,7 @@ import { Building2Icon, RocketIcon, SparklesIcon, type LucideIcon } from "lucide
 import { trpc } from "~/trpc/client";
 
 export type Billing = "monthly" | "yearly";
+export type BillingCurrency = "INR" | "USD";
 export const BILLING_OPTIONS: Billing[] = ["monthly", "yearly"];
 export const YEARLY_DISCOUNT_LABEL = "−20%";
 
@@ -13,14 +14,13 @@ type Entitlements = Record<string, boolean | number | null>;
 
 /**
  * Purely presentational per-tier chrome. Everything a customer is actually
- * charged or allowed — price, limits, feature flags, bullet copy — comes from
- * the `plans` table via `GET /api/plans`, so the two pages can never drift from
- * what the server enforces.
+ * charged or allowed — prices, limits, feature flags, bullet copy — comes from
+ * the plan catalogue API so the UI stays aligned with server enforcement.
  */
 const PRESENTATION: Record<PlanKey, { icon: LucideIcon; highlight: boolean; cta: string }> = {
   free: { icon: SparklesIcon, highlight: false, cta: "Start for free" },
-  pro: { icon: RocketIcon, highlight: true, cta: "Start free trial" },
-  enterprise: { icon: Building2Icon, highlight: false, cta: "Contact sales" },
+  pro: { icon: RocketIcon, highlight: true, cta: "Get Started" },
+  enterprise: { icon: Building2Icon, highlight: false, cta: "Get Started" },
 };
 
 export const TIER_ORDER: PlanKey[] = ["free", "pro", "enterprise"];
@@ -46,6 +46,9 @@ export type PlanView = {
   key: PlanKey;
   name: string;
   tagline: string | null;
+  currency: BillingCurrency;
+  monthlyAmount: number | null;
+  yearlyTotalAmount: number | null;
   /** Pre-formatted for display, e.g. `$10`, `$0` or `Custom`. */
   priceLabel: string;
   comparePriceLabel: string | null;
@@ -62,14 +65,15 @@ export type ComparisonRow = {
   values: (string | boolean)[];
 };
 
-/** Formats a minor-unit amount (e.g. 1000 cents) for display. */
-export function formatPrice(amount: number | null, currency: string): string {
+/** Formats a minor-unit amount (e.g. 100 cents or 100 paise) for display. */
+export function formatPrice(amount: number | null, currency: BillingCurrency): string {
   if (amount === null) return "Custom";
   const value = amount / 100;
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
     minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
@@ -85,9 +89,10 @@ function cell(entitlements: Entitlements, key: string): string | boolean {
  * render. Returns `null` while loading or on error so callers can hold back
  * their pricing section instead of flashing empty numbers.
  */
-export function usePlanCatalogue(billing: Billing) {
+export function usePlanCatalogue(billing: Billing, currency?: BillingCurrency) {
   const query = trpc.plan.list.useQuery();
   const { data } = query;
+  const selectedCurrency = currency ?? data?.billingCurrency ?? "INR";
 
   const mapped = useMemo(() => {
     if (!data) return null;
@@ -100,25 +105,30 @@ export function usePlanCatalogue(billing: Billing) {
       const chrome = PRESENTATION[key];
       if (!plan) return [];
 
-      const minor = billing === "yearly" ? plan.priceYearlyPerMonth : plan.priceMonthly;
-      const hasYearlyDiscount =
-        billing === "yearly" &&
-        plan.priceMonthly !== null &&
-        plan.priceYearlyPerMonth !== null &&
-        plan.priceMonthly > plan.priceYearlyPerMonth;
+      const selectedPrice = plan.prices.find((price) => price.currency === selectedCurrency);
+      const monthlyAmount = key === "free" ? 0 : (selectedPrice?.monthlyAmount ?? null);
+      const yearlyTotalAmount = key === "free" ? 0 : (selectedPrice?.yearlyTotalAmount ?? null);
+      const yearlyMonthlyEquivalent = yearlyTotalAmount === null ? null : yearlyTotalAmount / 12;
       return [
         {
           key,
           name: plan.name,
           tagline: plan.tagline,
-          priceLabel: formatPrice(minor, plan.currency),
-          comparePriceLabel: hasYearlyDiscount
-            ? formatPrice(plan.priceMonthly, plan.currency)
-            : null,
-          yearlyTotalLabel:
-            plan.priceYearlyPerMonth === null
-              ? null
-              : formatPrice(plan.priceYearlyPerMonth * 12, plan.currency),
+          currency: selectedCurrency,
+          monthlyAmount,
+          yearlyTotalAmount,
+          priceLabel: formatPrice(
+            billing === "yearly" ? yearlyMonthlyEquivalent : monthlyAmount,
+            selectedCurrency,
+          ),
+          comparePriceLabel:
+            billing === "yearly" &&
+            monthlyAmount !== null &&
+            yearlyMonthlyEquivalent !== null &&
+            monthlyAmount > yearlyMonthlyEquivalent
+              ? formatPrice(monthlyAmount, selectedCurrency)
+              : null,
+          yearlyTotalLabel: formatPrice(yearlyTotalAmount, selectedCurrency),
           features: plan.features,
           entitlements: plan.entitlements as Entitlements,
           icon: chrome.icon,
@@ -138,12 +148,13 @@ export function usePlanCatalogue(billing: Billing) {
       comparisonRows,
       currentPlan: data.currentPlan as PlanKey | null,
     };
-  }, [data, billing]);
+  }, [data, billing, selectedCurrency]);
 
   return {
     plans: mapped?.plans ?? [],
     comparisonRows: mapped?.comparisonRows ?? [],
     currentPlan: mapped?.currentPlan ?? null,
+    billingCurrency: selectedCurrency,
     isLoading: query.isLoading,
     isError: query.isError,
   };

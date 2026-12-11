@@ -10,6 +10,7 @@ import { sso } from "@better-auth/sso";
 import { createHash, randomUUID } from "node:crypto";
 import { db, eq, or } from "@repo/db";
 import {
+  getEffectiveUserPlan,
   usersTable,
   sessionsTable,
   accountsTable,
@@ -75,12 +76,16 @@ async function enforceAuthRateLimit(action: "signin" | "signup", email: string, 
 
 async function getSsoProviderLimit(user: { id: string }): Promise<number> {
   const [account] = await db
-    .select({ plan: usersTable.plan })
+    .select({
+      plan: usersTable.plan,
+      planStatus: usersTable.planStatus,
+      planExpiresAt: usersTable.planExpiresAt,
+    })
     .from(usersTable)
     .where(eq(usersTable.id, user.id))
     .limit(1)
     .execute();
-  return account?.plan === "enterprise" ? 1 : 0;
+  return account && getEffectiveUserPlan(account) === "enterprise" ? 1 : 0;
 }
 
 const authGuard = createAuthMiddleware(async (ctx) => {

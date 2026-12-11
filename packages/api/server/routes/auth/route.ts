@@ -11,6 +11,7 @@ import { publicProcedure, protectedProcedure, router } from "../../trpc";
 import { getUserRole } from "../../utils/admin";
 import { rateLimit } from "../../utils/rate-limit";
 import { cancelRazorpaySubscription, razorpayConfigured } from "../../utils/razorpay";
+import { getUserPlanKey } from "../../utils/plans";
 import { isEndedStatus } from "../../utils/subscriptions";
 
 const TAGS = ["Authentication"];
@@ -25,15 +26,6 @@ async function assertNotLimited(key: string, limit: number, message: string): Pr
   if (result.limited) {
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message });
   }
-}
-
-type PlanOutput = "free" | "pro" | "enterprise";
-
-/** Normalize the (string-typed) better-auth field into the plan enum. */
-function normalizePlan(plan: string | null | undefined): PlanOutput {
-  if (plan === "pro") return "pro";
-  if (plan === "enterprise") return "enterprise";
-  return "free";
 }
 
 export const authRouter = router({
@@ -274,7 +266,7 @@ export const authRouter = router({
               emailVerified: user.emailVerified,
               image: user.image ?? null,
               role: getUserRole(user),
-              plan: normalizePlan(user.plan),
+              plan: await getUserPlanKey(user.id),
               subscriptionStatus: user.subscriptionStatus ?? null,
               company: user.company ?? null,
               jobTitle: user.jobTitle ?? null,

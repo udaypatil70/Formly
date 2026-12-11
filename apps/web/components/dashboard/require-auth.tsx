@@ -1,10 +1,11 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 
 import { trpc } from "~/trpc/client";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
   const session = trpc.auth.getSession.useQuery();
 
   if (session.isLoading) {
@@ -29,7 +30,8 @@ export function RequireAuth({ children }: { children: React.ReactNode }) {
   }
 
   if (!session.data.user) {
-    return <Navigate to="/login" replace />;
+    const returnTo = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={`/login?returnTo=${encodeURIComponent(returnTo)}`} replace />;
   }
 
   return children;

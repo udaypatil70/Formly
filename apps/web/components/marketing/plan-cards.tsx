@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { ArrowRightIcon, CheckIcon } from "lucide-react";
 
+import type { PlanKey } from "~/lib/plans";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
@@ -11,10 +12,16 @@ export function PlanCards({
   plans,
   billing,
   className,
+  currentPlan,
+  isAuthenticated,
+  onSelect,
 }: {
   plans: PlanView[];
   billing: Billing;
   className?: string;
+  currentPlan?: PlanKey | null;
+  isAuthenticated?: boolean;
+  onSelect?: (plan: PlanKey) => void;
 }) {
   return (
     <div className={cn("grid gap-5 lg:grid-cols-3", className)}>
@@ -59,23 +66,56 @@ export function PlanCards({
           <p className="text-muted-foreground mt-1 min-h-4 text-xs">
             {billingCaption(tier, billing)}
           </p>
-          <Button
-            asChild
-            variant={tier.highlight ? "default" : "outline"}
-            className={cn(
-              "mt-4 w-full",
-              tier.highlight
-                ? "bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
-                : tier.key === "enterprise"
-                  ? "border-border/70 bg-transparent text-muted-foreground hover:bg-white/5 hover:text-foreground"
-                  : "border-border/70 bg-white/[0.04] text-foreground hover:bg-white/10",
-            )}
-          >
-            <Link to="/login">
-              {tier.cta}
+          {onSelect ? (
+            <Button
+              variant={tier.highlight ? "default" : "outline"}
+              className={cn(
+                "mt-4 w-full",
+                tier.highlight
+                  ? "bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
+                  : tier.key === "enterprise"
+                    ? "border-border/70 bg-transparent text-muted-foreground hover:bg-white/5 hover:text-foreground"
+                    : "border-border/70 bg-white/[0.04] text-foreground hover:bg-white/10",
+              )}
+              disabled={
+                Boolean(isAuthenticated) &&
+                currentPlan !== null &&
+                currentPlan !== undefined &&
+                ["free", "pro", "enterprise"].indexOf(tier.key) <=
+                  ["free", "pro", "enterprise"].indexOf(currentPlan)
+              }
+              onClick={() => onSelect(tier.key)}
+            >
+              {!isAuthenticated
+                ? "Get Started"
+                : currentPlan === tier.key
+                  ? "Current plan"
+                  : currentPlan &&
+                      ["free", "pro", "enterprise"].indexOf(tier.key) <
+                        ["free", "pro", "enterprise"].indexOf(currentPlan)
+                    ? "Included in your plan"
+                    : "Upgrade"}
               <ArrowRightIcon />
-            </Link>
-          </Button>
+            </Button>
+          ) : (
+            <Button
+              asChild
+              variant={tier.highlight ? "default" : "outline"}
+              className={cn(
+                "mt-4 w-full",
+                tier.highlight
+                  ? "bg-violet-600 text-white shadow-lg shadow-violet-600/25 hover:bg-violet-500"
+                  : tier.key === "enterprise"
+                    ? "border-border/70 bg-transparent text-muted-foreground hover:bg-white/5 hover:text-foreground"
+                    : "border-border/70 bg-white/[0.04] text-foreground hover:bg-white/10",
+              )}
+            >
+              <Link to={`/pricing?plan=${tier.key}&cycle=${billing}&currency=${tier.currency}`}>
+                {tier.cta}
+                <ArrowRightIcon />
+              </Link>
+            </Button>
+          )}
           <ul className="mt-6 space-y-3">
             {tier.features.map((feature) => (
               <li key={feature} className="flex items-start gap-2.5 text-sm">

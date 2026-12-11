@@ -10,7 +10,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import { userPlanEnum, usersTable } from "./user";
+import { billingCurrencyEnum, userPlanEnum, usersTable } from "./user";
 
 /**
  * Boolean capability flags a plan grants. Kept in sync with the feature
@@ -65,8 +65,8 @@ export type PlanLimits = {
 export type PlanEntitlements = PlanLimits & Record<PlanFeature, boolean>;
 
 /**
- * Editable plan catalogue. `key` reuses the `user_plan` enum so a plan row and
- * `users.plan` can never drift apart.
+ * Editable plan catalogue for features and limits. Currency prices live in
+ * `plan_prices`; `key` reuses `user_plan` so plan rows and users cannot drift.
  */
 export const plansTable = pgTable("plans", {
   key: userPlanEnum("key").primaryKey(),
@@ -74,7 +74,7 @@ export const plansTable = pgTable("plans", {
   name: varchar("name", { length: 80 }).notNull(),
   tagline: varchar("tagline", { length: 255 }),
 
-  /** Prices in the currency's minor unit (e.g. cents). `null` = contact sales. */
+  /** Legacy pricing fields. New pricing reads use plan_prices. */
   priceMonthly: integer("price_monthly"),
   priceYearlyPerMonth: integer("price_yearly_per_month"),
   currency: varchar("currency", { length: 3 }).notNull().default("USD"),
@@ -92,6 +92,25 @@ export const plansTable = pgTable("plans", {
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
 });
+
+/**
+ * Prices are stored in the currency's smallest unit: paise for INR and cents
+ * for USD. These rows are the only source used to create plan orders.
+ */
+export const planPricesTable = pgTable(
+  "plan_prices",
+  {
+    planId: userPlanEnum("plan_id")
+      .notNull()
+      .references(() => plansTable.key, { onDelete: "cascade" }),
+    currency: billingCurrencyEnum("currency").notNull(),
+    monthlyAmount: integer("monthly_amount").notNull(),
+    yearlyTotalAmount: integer("yearly_total_amount").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
+  },
+  (table) => [uniqueIndex("plan_prices_plan_id_currency_unique").on(table.planId, table.currency)],
+);
 
 /**
  * Per-owner monthly counters. One row per (owner, YYYY-MM) kept up to date with
@@ -113,15 +132,12 @@ export const usageCountersTable = pgTable(
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
   },
-  (table) => [
-    uniqueIndex("usage_counters_owner_id_period_unique").on(
-      table.ownerId,
-      table.period,
-    ),
-  ],
+  (table) => [uniqueIndex("usage_counters_owner_id_period_unique").on(table.ownerId, table.period)],
 );
 
 export type SelectPlan = typeof plansTable.$inferSelect;
 export type InsertPlan = typeof plansTable.$inferInsert;
+export type SelectPlanPrice = typeof planPricesTable.$inferSelect;
+export type InsertPlanPrice = typeof planPricesTable.$inferInsert;
 export type SelectUsageCounter = typeof usageCountersTable.$inferSelect;
 export type InsertUsageCounter = typeof usageCountersTable.$inferInsert;

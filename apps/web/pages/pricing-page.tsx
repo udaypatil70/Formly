@@ -1,12 +1,6 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import {
-  ArrowRightIcon,
-  CheckIcon,
-  MinusIcon,
-  SparklesIcon,
-  HelpCircleIcon,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ArrowRightIcon, CheckIcon, MinusIcon, SparklesIcon, HelpCircleIcon } from "lucide-react";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -19,12 +13,16 @@ import {
   AccordionTrigger,
 } from "~/components/ui/accordion";
 import { cn } from "~/lib/utils";
+import { toast } from "sonner";
+import { trpc } from "~/trpc/client";
 import {
   BILLING_OPTIONS,
   YEARLY_DISCOUNT_LABEL,
   billingCaption,
   usePlanCatalogue,
   type Billing,
+  type BillingCurrency,
+  type PlanKey,
 } from "~/lib/plans";
 import { SiteHeader } from "~/components/marketing/site-header";
 import { SiteFooter } from "~/components/marketing/site-footer";
@@ -33,7 +31,7 @@ const FAQS = [
   {
     question: "Can I switch plans later?",
     answer:
-      "Absolutely. You can upgrade, downgrade, or cancel at any time from your dashboard. Changes are prorated automatically, so you only pay for what you use.",
+      "You can upgrade at any time. Paid access lasts for the monthly or yearly period you choose and does not renew automatically.",
   },
   {
     question: "What happens when I hit the free limits?",
@@ -48,7 +46,7 @@ const FAQS = [
   {
     question: "How does billing work?",
     answer:
-      "You're billed per month (or per year with 20% off). All paid plans include a 14-day free trial — no credit card required to get started.",
+      "Choose monthly or yearly billing and pay once for that period. Your paid plan expires at the end of the period unless you choose to purchase it again.",
   },
   {
     question: "Is my data secure?",
@@ -58,13 +56,126 @@ const FAQS = [
   {
     question: "Can I cancel anytime?",
     answer:
-      "Anytime, in two clicks, with no lock-in. You keep access to your data and can export everything instantly — even after canceling.",
+      "Paid plans do not auto-renew, so there is no recurring payment to cancel. You keep access until your plan expiry date and can export your data at any time.",
   },
 ];
 
 export function PricingPage() {
-  const [billing, setBilling] = useState<Billing>("yearly");
-  const { plans, comparisonRows, isLoading, isError } = usePlanCatalogue(billing);
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const session = trpc.auth.getSession.useQuery();
+  const utils = trpc.useUtils();
+  const setCurrencyMutation = trpc.plan.setBillingCurrency.useMutation();
+  const initialCycle = searchParams.get("cycle");
+  const initialCurrency = searchParams.get("currency");
+  const [billing, setBilling] = useState<Billing>(
+    initialCycle === "monthly" ? "monthly" : "yearly",
+  );
+  const [currency, setCurrency] = useState<BillingCurrency | undefined>(
+    initialCurrency === "INR" || initialCurrency === "USD" ? initialCurrency : undefined,
+  );
+  const handledUpgrade = useRef(false);
+  const { plans, comparisonRows, currentPlan, billingCurrency, isLoading, isError } =
+    usePlanCatalogue(billing, currency);
+  const selectedPlan = searchParams.get("plan");
+  const selectedCycle = searchParams.get("cycle");
+  const requestedCurrency = searchParams.get("currency");
+
+  useEffect(() => {
+    if (currency || isLoading) return;
+    setCurrency(billingCurrency);
+  }, [billingCurrency, currency, isLoading]);
+
+  useEffect(() => {
+    if (
+      handledUpgrade.current ||
+      session.isLoading ||
+      isLoading ||
+      !session.data?.user ||
+      (selectedPlan !== "pro" && selectedPlan !== "enterprise") ||
+      (selectedCycle !== "monthly" && selectedCycle !== "yearly")
+    ) {
+      return;
+    }
+
+    handledUpgrade.current = true;
+    void (async () => {
+      try {
+        if (requestedCurrency === "INR" || requestedCurrency === "USD") {
+          await setCurrencyMutation.mutateAsync({ currency: requestedCurrency });
+          await utils.plan.list.invalidate();
+        }
+        navigate(`/checkout?plan=${selectedPlan}&cycle=${selectedCycle}`, {
+          replace: true,
+        });
+      } catch {
+        handledUpgrade.current = true;
+        toast.error("Couldn't save your billing currency. Please try again.");
+      }
+    })();
+  }, [
+    isLoading,
+    navigate,
+    requestedCurrency,
+    selectedCycle,
+    selectedPlan,
+    session.data?.user,
+    session.isLoading,
+    setCurrencyMutation,
+    utils.plan.list,
+  ]);
+
+  const handleCurrencyChange = async (nextCurrency: BillingCurrency) => {
+    const previousCurrency = billingCurrency;
+    setCurrency(nextCurrency);
+    setSearchParams(
+      (previous) => {
+        previous.set("currency", nextCurrency);
+        return previous;
+      },
+      { replace: true },
+    );
+    if (!session.data?.user) return;
+
+    try {
+      await setCurrencyMutation.mutateAsync({ currency: nextCurrency });
+      await utils.plan.list.invalidate();
+    } catch {
+      setCurrency(previousCurrency);
+      setSearchParams(
+        (previous) => {
+          previous.set("currency", previousCurrency);
+          return previous;
+        },
+        { replace: true },
+      );
+      toast.error("Couldn't update your billing currency. Please try again.");
+    }
+  };
+
+  const handlePlanSelect = async (plan: PlanKey) => {
+    if (session.isLoading) return;
+    if (!session.data?.user) {
+      const returnTo =
+        plan === "free"
+          ? "/dashboard"
+          : `/pricing?plan=${plan}&cycle=${billing}&currency=${billingCurrency}`;
+      navigate(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+      return;
+    }
+    if (plan === "free") {
+      navigate("/dashboard");
+      return;
+    }
+    try {
+      if (currency) {
+        await setCurrencyMutation.mutateAsync({ currency });
+      }
+      navigate(`/checkout?plan=${plan}&cycle=${billing}`);
+    } catch {
+      toast.error("Couldn't save your billing currency. Please try again.");
+    }
+  };
 
   return (
     <div className="min-h-svh bg-background">
@@ -87,8 +198,8 @@ export function PricingPage() {
             </span>
           </h1>
           <p className="text-muted-foreground mx-auto mt-4 max-w-2xl text-base sm:text-lg">
-            Start free. Upgrade when your forms take off. Every paid plan ships with unlimited
-            everything and a 14-day trial.
+            Start free. Upgrade when your forms take off. Paid plans are billed once per selected
+            period and do not renew automatically.
           </p>
 
           <div className="mt-8 inline-flex items-center gap-1 rounded-full border border-border/60 bg-white/[0.03] p-1">
@@ -118,6 +229,29 @@ export function PricingPage() {
               </button>
             ))}
           </div>
+          <div
+            className="mt-3 inline-flex items-center gap-1 rounded-full border border-border/60 bg-white/[0.03] p-1"
+            role="group"
+            aria-label="Billing currency"
+          >
+            {(["INR", "USD"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={billingCurrency === option}
+                onClick={() => void handleCurrencyChange(option)}
+                disabled={setCurrencyMutation.isPending}
+                className={cn(
+                  "rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50",
+                  billingCurrency === option
+                    ? "bg-violet-600 text-white"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -136,7 +270,13 @@ export function PricingPage() {
                 ))}
               </div>
             ) : (
-              <PlanCards plans={plans} billing={billing} />
+              <PlanCards
+                plans={plans}
+                billing={billing}
+                currentPlan={currentPlan}
+                isAuthenticated={Boolean(session.data?.user)}
+                onSelect={(plan) => void handlePlanSelect(plan)}
+              />
             )}
           </div>
         )}

@@ -16,14 +16,10 @@ const ENDED_STATUSES = new Set(["cancelled", "completed", "halted", "paused"]);
  * Razorpay. Webhooks normally keep this fresh; the window only bounds how
  * often a page view may fall back to the provider when a webhook was missed.
  */
-const STALE_AFTER_MS = Number(
-  process.env.SUBSCRIPTION_SYNC_STALE_MS ?? 5 * 60_000,
-);
+const STALE_AFTER_MS = Number(process.env.SUBSCRIPTION_SYNC_STALE_MS ?? 5 * 60_000);
 
 /** Maps a Razorpay subscription status to the plan it grants. */
-export function planForSubscriptionStatus(
-  status?: string | null,
-): UserPlan | null {
+export function planForSubscriptionStatus(status?: string | null): UserPlan | null {
   if (!status) return null;
   if (PAID_STATUSES.has(status)) return "pro";
   if (ENDED_STATUSES.has(status)) return "free";
@@ -61,7 +57,11 @@ export async function applyRazorpaySubscriptionEvent(payload: {
   // Match the stored subscription id first: it is authoritative and avoids a
   // stale `notes.userId` on an old subscription hijacking another account.
   let [user] = await db
-    .select({ id: usersTable.id })
+    .select({
+      id: usersTable.id,
+      planStatus: usersTable.planStatus,
+      planExpiresAt: usersTable.planExpiresAt,
+    })
     .from(usersTable)
     .where(eq(usersTable.subscriptionId, entity.id))
     .limit(1)
@@ -71,14 +71,13 @@ export async function applyRazorpaySubscriptionEvent(payload: {
     // Fallback for the brief window before Checkout stores the new id. Never
     // adopt a subscription for a user who already has a different one.
     [user] = await db
-      .select({ id: usersTable.id })
+      .select({
+        id: usersTable.id,
+        planStatus: usersTable.planStatus,
+        planExpiresAt: usersTable.planExpiresAt,
+      })
       .from(usersTable)
-      .where(
-        and(
-          eq(usersTable.id, entity.notes.userId),
-          isNull(usersTable.subscriptionId),
-        ),
-      )
+      .where(and(eq(usersTable.id, entity.notes.userId), isNull(usersTable.subscriptionId)))
       .limit(1)
       .execute();
   }
@@ -98,16 +97,14 @@ export async function applyRazorpaySubscriptionEvent(payload: {
   };
 
   if (entity.status) change.subscriptionStatus = entity.status;
-  if (nextPlan) {
+  const oneTimePlanActive =
+    user.planStatus === "active" && user.planExpiresAt !== null && user.planExpiresAt > new Date();
+  if (nextPlan && !oneTimePlanActive) {
     change.plan = nextPlan;
     change.planUpdatedAt = new Date();
   }
 
-  await db
-    .update(usersTable)
-    .set(change)
-    .where(eq(usersTable.id, user.id))
-    .execute();
+  await db.update(usersTable).set(change).where(eq(usersTable.id, user.id)).execute();
 
   return { handled: true };
 }
@@ -135,6 +132,8 @@ export async function reconcileUserSubscription(
       subscriptionId: usersTable.subscriptionId,
       subscriptionStatus: usersTable.subscriptionStatus,
       subscriptionSyncedAt: usersTable.subscriptionSyncedAt,
+      planStatus: usersTable.planStatus,
+      planExpiresAt: usersTable.planExpiresAt,
     })
     .from(usersTable)
     .where(eq(usersTable.id, userId))
@@ -165,16 +164,14 @@ export async function reconcileUserSubscription(
   } = { subscriptionSyncedAt: new Date() };
 
   if (subscription.status) change.subscriptionStatus = subscription.status;
-  if (nextPlan && nextPlan !== row.plan) {
+  const oneTimePlanActive =
+    row.planStatus === "active" && row.planExpiresAt !== null && row.planExpiresAt > new Date();
+  if (nextPlan && !oneTimePlanActive && nextPlan !== row.plan) {
     change.plan = nextPlan;
     change.planUpdatedAt = new Date();
   }
 
-  await db
-    .update(usersTable)
-    .set(change)
-    .where(eq(usersTable.id, userId))
-    .execute();
+  await db.update(usersTable).set(change).where(eq(usersTable.id, userId)).execute();
 }
 
 /** Whether a stored Razorpay subscription status means "currently paid". */

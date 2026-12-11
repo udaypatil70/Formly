@@ -3,7 +3,6 @@ import { useNavigate } from "react-router-dom";
 import {
   Building2Icon,
   BriefcaseIcon,
-  CheckIcon,
   CreditCardIcon,
   LaptopIcon,
   MailCheckIcon,
@@ -30,7 +29,7 @@ import { ConfirmDialog } from "~/components/ui/confirm-dialog";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
-import { loadRazorpayCheckout } from "~/lib/razorpay";
+import { formatPrice } from "~/lib/plans";
 import { EnterpriseSecurityCard } from "~/components/auth/enterprise-security-card";
 
 const PLAN_LABEL: Record<string, string> = {
@@ -41,8 +40,8 @@ const PLAN_LABEL: Record<string, string> = {
 
 const PLAN_DESCRIPTION: Record<string, string> = {
   free: "You're on the free plan. Upgrade to Pro for unlimited forms, all themes and advanced analytics.",
-  pro: "You have an active Pro plan. Enjoy unlimited forms and advanced features.",
-  enterprise: "Enterprise pricing is custom. Contact our team to get started.",
+  pro: "Your Pro plan is active. Enjoy unlimited forms and advanced features.",
+  enterprise: "Your Enterprise plan is active with organization-wide features and support.",
 };
 
 export function ProfilePage() {
@@ -51,6 +50,7 @@ export function ProfilePage() {
   const session = trpc.auth.getSession.useQuery();
   const config = trpc.auth.getConfig.useQuery();
   const subscription = trpc.subscription.getMySubscription.useQuery();
+  const planPayments = trpc.payment.myPlanPayments.useQuery();
 
   const user = session.data?.user;
 
@@ -59,8 +59,6 @@ export function ProfilePage() {
   });
 
   const updateProfile = trpc.subscription.updateProfile.useMutation();
-  const createPro = trpc.subscription.createProSubscription.useMutation();
-  const verifyPayment = trpc.subscription.verifySubscriptionPayment.useMutation();
   const cancelSub = trpc.subscription.cancelSubscription.useMutation();
   const syncSub = trpc.subscription.syncSubscription.useMutation();
   const sendVerification = trpc.auth.sendVerificationEmail.useMutation();
@@ -71,7 +69,6 @@ export function ProfilePage() {
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [jobTitle, setJobTitle] = useState("");
-  const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -86,46 +83,12 @@ export function ProfilePage() {
   }, [user]);
 
   const plan = subscription.data?.plan ?? user?.plan ?? "free";
-  const canUpgrade = subscription.data?.razorpayConfigured && subscription.data?.proPlanConfigured;
-
-  const handleUpgrade = async () => {
-    if (!user) return;
-    setBusy(true);
-    try {
-      const res = await createPro.mutateAsync();
-      const Razorpay = await loadRazorpayCheckout();
-      const checkout = new Razorpay({
-        key: res.keyId,
-        subscription_id: res.subscriptionId,
-        name: "Formly",
-        description: "Pro plan subscription",
-        prefill: { name: res.name, email: res.email },
-        theme: { color: "#6d28d9" },
-        handler: async (response) => {
-          try {
-            const result = await verifyPayment.mutateAsync({
-              subscriptionId: response.razorpay_subscription_id,
-              paymentId: response.razorpay_payment_id,
-              signature: response.razorpay_signature,
-            });
-            toast.success(
-              result.activated
-                ? "Welcome to Pro!"
-                : "Payment received — Razorpay is still confirming it. Use “Sync status” in a moment.",
-            );
-          } catch {
-            toast.success("Payment received — your plan is being activated.");
-          }
-          await Promise.all([session.refetch(), subscription.refetch()]);
-        },
-        modal: { ondismiss: () => setBusy(false) },
-      });
-      checkout.open();
-    } catch (error) {
-      setBusy(false);
-      toast.error(error instanceof Error ? error.message : "Couldn't start the upgrade");
-    }
-  };
+  const activeRecurringSubscription =
+    Boolean(subscription.data?.subscriptionId) &&
+    ["active", "authenticated"].includes(subscription.data?.subscriptionStatus ?? "");
+  const latestPaidPlanPayment = planPayments.data?.find(
+    (payment) => payment.status === "paid" && payment.plan === plan,
+  );
 
   const handleCancel = async () => {
     try {
@@ -347,25 +310,55 @@ export function ProfilePage() {
               </Badge>
             </div>
 
-            {plan === "pro" && (
+            {plan !== "free" && (
               <div className="text-muted-foreground flex flex-col gap-1 rounded-md border px-3 py-2 text-xs">
-                <p className="flex items-center gap-2">
-                  <CheckIcon className="size-4 shrink-0 text-emerald-500" />
-                  Subscription{" "}
+                {subscription.data?.billingCycle && (
+                  <p>
+                    Billing cycle{" "}
+                    <span className="text-foreground font-medium capitalize">
+                      {subscription.data.billingCycle}
+                    </span>
+                  </p>
+                )}
+                {latestPaidPlanPayment && (
+                  <p>
+                    Last payment{" "}
+                    <span className="text-foreground font-medium">
+                      {formatPrice(latestPaidPlanPayment.amount, latestPaidPlanPayment.currency)}
+                    </span>
+                  </p>
+                )}
+                <p>
+                  {activeRecurringSubscription ? "Subscription" : "Plan status"}{" "}
                   <span className="text-foreground font-medium">
-                    {subscription.data?.subscriptionStatus ?? "active"}
+                    {activeRecurringSubscription
+                      ? subscription.data?.subscriptionStatus
+                      : subscription.data?.planStatus}
                   </span>
                 </p>
-                <p className="truncate font-mono">
-                  {subscription.data?.subscriptionId ?? "syncing"}
-                </p>
                 <p>
-                  Last synced{" "}
-                  {subscription.data?.subscriptionSyncedAt
-                    ? new Date(subscription.data.subscriptionSyncedAt).toLocaleString()
-                    : "never"}
+                  {activeRecurringSubscription ? "Renews through Razorpay" : "Expires"}{" "}
+                  <span className="text-foreground font-medium">
+                    {subscription.data?.planExpiresAt
+                      ? new Date(subscription.data.planExpiresAt).toLocaleDateString()
+                      : activeRecurringSubscription
+                        ? "until subscription ends"
+                        : "not available"}
+                  </span>
                 </p>
+                {activeRecurringSubscription && (
+                  <p className="truncate font-mono">{subscription.data?.subscriptionId}</p>
+                )}
               </div>
+            )}
+            {plan === "free" && subscription.data?.planStatus === "expired" && (
+              <p className="text-muted-foreground rounded-md border px-3 py-2 text-xs">
+                Your previous plan expired{" "}
+                {subscription.data.planExpiresAt
+                  ? `on ${new Date(subscription.data.planExpiresAt).toLocaleDateString()}`
+                  : "recently"}
+                . Your account is now on Free.
+              </p>
             )}
 
             <p className="text-muted-foreground text-sm">
@@ -374,22 +367,11 @@ export function ProfilePage() {
           </CardContent>
           <CardFooter className="flex-col items-stretch gap-2">
             {plan === "free" ? (
-              <>
-                <Button
-                  onClick={() => void handleUpgrade()}
-                  disabled={busy || createPro.isPending || !canUpgrade}
-                  className="w-full"
-                >
-                  {busy || createPro.isPending ? <Spinner /> : <RocketIcon />}
-                  {canUpgrade ? "Upgrade to Pro" : "Pro plan not available yet"}
-                </Button>
-                {!canUpgrade && (
-                  <p className="text-muted-foreground text-center text-xs">
-                    Payments aren&apos;t configured on this server yet.
-                  </p>
-                )}
-              </>
-            ) : plan === "pro" ? (
+              <Button onClick={() => navigate("/pricing")} className="w-full">
+                <RocketIcon />
+                Upgrade plan
+              </Button>
+            ) : plan === "pro" && activeRecurringSubscription ? (
               <>
                 <Button
                   variant="outline"
@@ -410,22 +392,73 @@ export function ProfilePage() {
                   Cancel subscription
                 </Button>
               </>
+            ) : plan === "pro" ? (
+              <Button
+                onClick={() => navigate("/pricing?plan=enterprise&cycle=yearly")}
+                className="w-full"
+              >
+                <RocketIcon />
+                Upgrade to Enterprise
+              </Button>
             ) : (
-              <Button asChild className="w-full">
-                <a
-                  href={
-                    user?.company
-                      ? `mailto:sales@formly.example?subject=Enterprise plan inquiry — ${encodeURIComponent(user.company)}`
-                      : "mailto:sales@formly.example?subject=Enterprise plan inquiry"
-                  }
-                >
-                  Contact sales
-                </a>
+              <Button disabled className="w-full">
+                Current plan
               </Button>
             )}
           </CardFooter>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <CreditCardIcon className="text-muted-foreground size-4" />
+            Plan payment history
+          </CardTitle>
+          <CardDescription>
+            Recent one-time plan purchases, shown in the currency charged.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {planPayments.isLoading ? (
+            <div className="flex justify-center py-4">
+              <Spinner className="text-muted-foreground size-5" />
+            </div>
+          ) : planPayments.isError ? (
+            <p className="text-muted-foreground text-sm">
+              Payment history is temporarily unavailable.
+            </p>
+          ) : planPayments.data?.length ? (
+            <div className="space-y-3">
+              {planPayments.data.slice(0, 5).map((payment) => (
+                <div
+                  key={payment.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
+                >
+                  <div>
+                    <p className="font-medium">
+                      {PLAN_LABEL[payment.plan]} · {payment.cycle}
+                    </p>
+                    <p className="text-muted-foreground text-xs">
+                      {new Date(payment.paidAt ?? payment.createdAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={payment.status === "paid" ? "default" : "secondary"}>
+                      {payment.status}
+                    </Badge>
+                    <span className="font-medium">
+                      {formatPrice(payment.amount, payment.currency)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-sm">No plan payments yet.</p>
+          )}
+        </CardContent>
+      </Card>
 
       {plan === "enterprise" ? <EnterpriseSecurityCard /> : null}
 

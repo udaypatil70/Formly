@@ -9,6 +9,7 @@ import {
   themesTable,
   usageCountersTable,
   usersTable,
+  getEffectiveUserPlan as getEffectivePlanKey,
   type PlanEntitlements,
   type PlanFeature,
   type PlanLimits,
@@ -19,10 +20,11 @@ import { TRPCError } from "@trpc/server";
 /**
  * Plan catalogue, entitlement checks and quota metering.
  *
- * The `plans` table is the single source of truth for pricing, feature flags and
- * numeric caps. Enforcement helpers here are the only place that reads it, so a
- * gate can never disagree with what the pricing page advertises.
+ * The `plans` table is the source of truth for feature flags and numeric caps;
+ * `plan_prices` is the source of truth for currency-specific prices.
  */
+
+export { getEffectivePlanKey };
 
 type PlanKey = SelectPlan["key"];
 
@@ -82,9 +84,7 @@ export function normalizeEntitlements(raw: unknown): PlanEntitlements {
   for (const key of Object.keys(UNLIMITED_LIMITS) as (keyof PlanLimits)[]) {
     const value = source[key];
     normalized[key] =
-      typeof value === "number" && Number.isFinite(value) && value >= 0
-        ? Math.floor(value)
-        : null;
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
   }
   return normalized;
 }
@@ -99,9 +99,7 @@ export async function getPlanCatalogue(): Promise<SelectPlan[]> {
     .execute();
 }
 
-export async function getPlanByKey(
-  key: PlanKey,
-): Promise<SelectPlan | undefined> {
+export async function getPlanByKey(key: PlanKey): Promise<SelectPlan | undefined> {
   const [row] = await db
     .select()
     .from(plansTable)
@@ -114,12 +112,16 @@ export async function getPlanByKey(
 /** The caller's plan key, defaulting to `free` for unknown/blank values. */
 export async function getUserPlanKey(userId: string): Promise<PlanKey> {
   const [row] = await db
-    .select({ plan: usersTable.plan })
+    .select({
+      plan: usersTable.plan,
+      planStatus: usersTable.planStatus,
+      planExpiresAt: usersTable.planExpiresAt,
+    })
     .from(usersTable)
     .where(eq(usersTable.id, userId))
     .limit(1)
     .execute();
-  return row?.plan ?? "free";
+  return row ? getEffectivePlanKey(row) : "free";
 }
 
 export type UserEntitlements = {
@@ -128,30 +130,21 @@ export type UserEntitlements = {
 };
 
 /** Plan key + entitlement record for one user. */
-export async function getUserEntitlements(
-  userId: string,
-): Promise<UserEntitlements> {
+export async function getUserEntitlements(userId: string): Promise<UserEntitlements> {
   const planKey = await getUserPlanKey(userId);
   const plan = await getPlanByKey(planKey);
   return {
     planKey,
-    entitlements: plan
-      ? normalizeEntitlements(plan.entitlements)
-      : FALLBACK_ENTITLEMENTS,
+    entitlements: plan ? normalizeEntitlements(plan.entitlements) : FALLBACK_ENTITLEMENTS,
   };
 }
 
-export function planAllowsFeature(
-  entitlements: PlanEntitlements,
-  feature: PlanFeature,
-): boolean {
+export function planAllowsFeature(entitlements: PlanEntitlements, feature: PlanFeature): boolean {
   return entitlements[feature] === true;
 }
 
 /** Conditional logic is only "on" when it carries at least one real rule. */
-export function hasConditionalLogic(
-  logic: Record<string, unknown> | null | undefined,
-): boolean {
+export function hasConditionalLogic(logic: Record<string, unknown> | null | undefined): boolean {
   if (!logic) return false;
   if (logic.showIf) return true;
   if (Array.isArray(logic.groups) && logic.groups.length > 0) return true;
@@ -160,9 +153,7 @@ export function hasConditionalLogic(
 }
 
 /** Anything other than the single-page default counts as a multi-page form. */
-export function isMultiPage(
-  stepMode: string | null | undefined,
-): boolean {
+export function isMultiPage(stepMode: string | null | undefined): boolean {
   return Boolean(stepMode) && stepMode !== "all";
 }
 
@@ -206,12 +197,7 @@ export async function getUsageSnapshot(userId: string) {
     db
       .select({ responses: usageCountersTable.responses })
       .from(usageCountersTable)
-      .where(
-        and(
-          eq(usageCountersTable.ownerId, userId),
-          eq(usageCountersTable.period, period),
-        ),
-      )
+      .where(and(eq(usageCountersTable.ownerId, userId), eq(usageCountersTable.period, period)))
       .limit(1)
       .execute(),
   ]);
@@ -225,11 +211,7 @@ export async function getUsageSnapshot(userId: string) {
   };
 }
 
-function assertWithinLimit(
-  used: number,
-  max: number | null,
-  label: string,
-) {
+function assertWithinLimit(used: number, max: number | null, label: string) {
   if (max !== null && used >= max) {
     throw upgradeRequired(
       `You have reached the ${max} ${label} included in your plan. Upgrade to add more.`,
@@ -237,10 +219,7 @@ function assertWithinLimit(
   }
 }
 
-export async function assertFormQuota(
-  userId: string,
-  entitlements: PlanEntitlements,
-) {
+export async function assertFormQuota(userId: string, entitlements: PlanEntitlements) {
   if (entitlements.maxForms === null) return;
   const [row] = await db
     .select({ value: count() })
@@ -256,10 +235,7 @@ export async function assertFormQuota(
   assertWithinLimit(Number(row?.value ?? 0), entitlements.maxForms, "forms");
 }
 
-export async function assertThemeQuota(
-  userId: string,
-  entitlements: PlanEntitlements,
-) {
+export async function assertThemeQuota(userId: string, entitlements: PlanEntitlements) {
   if (entitlements.maxThemes === null) return;
   const [row] = await db
     .select({ value: count() })
@@ -269,21 +245,14 @@ export async function assertThemeQuota(
   assertWithinLimit(Number(row?.value ?? 0), entitlements.maxThemes, "themes");
 }
 
-export async function assertWebhookQuota(
-  formId: string,
-  entitlements: PlanEntitlements,
-) {
+export async function assertWebhookQuota(formId: string, entitlements: PlanEntitlements) {
   if (entitlements.maxWebhooksPerForm === null) return;
   const [row] = await db
     .select({ value: count() })
     .from(formWebhooksTable)
     .where(eq(formWebhooksTable.formId, formId))
     .execute();
-  assertWithinLimit(
-    Number(row?.value ?? 0),
-    entitlements.maxWebhooksPerForm,
-    "webhooks per form",
-  );
+  assertWithinLimit(Number(row?.value ?? 0), entitlements.maxWebhooksPerForm, "webhooks per form");
 }
 
 // ─── Response metering ─────────────────────────────────────
@@ -321,12 +290,7 @@ export async function consumeResponseQuota(
     await tx
       .update(usageCountersTable)
       .set({ responses: sql`${usageCountersTable.responses} - 1` })
-      .where(
-        and(
-          eq(usageCountersTable.ownerId, ownerId),
-          eq(usageCountersTable.period, period),
-        ),
-      )
+      .where(and(eq(usageCountersTable.ownerId, ownerId), eq(usageCountersTable.period, period)))
       .execute();
     throw upgradeRequired(
       `This form's owner has reached the ${max} responses included in their plan this month.`,

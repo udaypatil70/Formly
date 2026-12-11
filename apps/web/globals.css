@@ -133,10 +133,26 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: "Geist", system-ui, -apple-system, sans-serif;
+    font-family:
+      "Geist",
+      system-ui,
+      -apple-system,
+      sans-serif;
   }
   code,
   pre {
     font-family: "Geist Mono", ui-monospace, monospace;
   }
+}
+
+.auth-input:autofill,
+.auth-input:-webkit-autofill,
+.auth-input:-webkit-autofill:hover,
+.auth-input:-webkit-autofill:focus,
+.auth-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px var(--background) inset !important;
+  box-shadow: 0 0 0 1000px var(--background) inset !important;
+  -webkit-text-fill-color: var(--foreground) !important;
+  caret-color: var(--foreground);
+  transition: background-color 99999s ease-out 0s;
 }

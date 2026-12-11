@@ -20,11 +20,7 @@ export function razorpayConfigured(): boolean {
   return razorpayConfig() !== null;
 }
 
-async function razorpayFetch<T>(
-  method: "GET" | "POST",
-  path: string,
-  body?: unknown,
-): Promise<T> {
+async function razorpayFetch<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const config = razorpayConfig();
   if (!config) {
     const error = new Error("Payments are not configured on this server") as Error & {
@@ -34,9 +30,7 @@ async function razorpayFetch<T>(
     throw error;
   }
 
-  const auth = Buffer.from(`${config.keyId}:${config.keySecret}`).toString(
-    "base64",
-  );
+  const auth = Buffer.from(`${config.keyId}:${config.keySecret}`).toString("base64");
 
   const res = await fetch(`${RAZORPAY_API_URL}${path}`, {
     method,
@@ -77,12 +71,14 @@ export async function createRazorpayOrder(options: {
   amountPaise: number;
   currency: string;
   receipt: string;
+  notes?: Record<string, string>;
 }) {
   const order = await razorpayFetch<RazorpayOrder>("POST", "/orders", {
     amount: options.amountPaise,
     currency: options.currency,
     receipt: options.receipt,
     payment_capture: 1,
+    notes: options.notes ?? {},
   });
   return {
     id: order.id,
@@ -98,6 +94,21 @@ export interface RazorpayPayment {
   currency: string;
   status: string;
   entity: string;
+}
+
+/** Fetches a Checkout payment so activation also checks Razorpay's final state. */
+export function fetchRazorpayPayment(paymentId: string): Promise<RazorpayPayment> {
+  return razorpayFetch<RazorpayPayment>("GET", `/payments/${encodeURIComponent(paymentId)}`);
+}
+
+/** Identifies the provider response used when USD/international checkout is disabled. */
+export function isRazorpayInternationalPaymentsError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const status = (error as Error & { status?: number }).status;
+  if (status !== 400 && status !== 401 && status !== 403) return false;
+  return /international|currency.{0,30}(not supported|unsupported|disabled)|usd.{0,30}(not supported|unsupported|disabled)/i.test(
+    error.message,
+  );
 }
 
 export interface RazorpayRefund {
@@ -145,20 +156,14 @@ export async function createRazorpaySubscription(options: {
 export async function fetchRazorpaySubscription(
   subscriptionId: string,
 ): Promise<RazorpaySubscription> {
-  return razorpayFetch<RazorpaySubscription>(
-    "GET",
-    `/subscriptions/${subscriptionId}`,
-  );
+  return razorpayFetch<RazorpaySubscription>("GET", `/subscriptions/${subscriptionId}`);
 }
 
 /** Cancels a subscription so no further payments are collected. */
 export async function cancelRazorpaySubscription(
   subscriptionId: string,
 ): Promise<RazorpaySubscription> {
-  return razorpayFetch<RazorpaySubscription>(
-    "POST",
-    `/subscriptions/${subscriptionId}/cancel`,
-  );
+  return razorpayFetch<RazorpaySubscription>("POST", `/subscriptions/${subscriptionId}/cancel`);
 }
 
 /**
@@ -177,9 +182,7 @@ export async function createRazorpayRefund(options: {
     "POST",
     `/payments/${encodeURIComponent(options.paymentId)}/refund`,
     {
-      ...(options.amountPaise !== undefined
-        ? { amount: options.amountPaise }
-        : {}),
+      ...(options.amountPaise !== undefined ? { amount: options.amountPaise } : {}),
       ...(options.speed ? { speed: options.speed } : {}),
       notes: options.notes ?? {},
     },
@@ -205,10 +208,7 @@ export function verifyRazorpaySignature(options: {
 
   const expectedBuf = Buffer.from(expected, "hex");
   const providedBuf = Buffer.from(options.signature ?? "", "hex");
-  if (
-    expectedBuf.length !== providedBuf.length ||
-    expectedBuf.length === 0
-  ) {
+  if (expectedBuf.length !== providedBuf.length || expectedBuf.length === 0) {
     return false;
   }
   return timingSafeEqual(expectedBuf, providedBuf);
@@ -233,10 +233,7 @@ export function verifyRazorpaySubscriptionSignature(options: {
 
   const expectedBuf = Buffer.from(expected, "hex");
   const providedBuf = Buffer.from(options.signature ?? "", "hex");
-  if (
-    expectedBuf.length !== providedBuf.length ||
-    expectedBuf.length === 0
-  ) {
+  if (expectedBuf.length !== providedBuf.length || expectedBuf.length === 0) {
     return false;
   }
   return timingSafeEqual(expectedBuf, providedBuf);
@@ -253,16 +250,11 @@ export function verifyRazorpayWebhookSignature(
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
   if (!secret || !signature) return false;
 
-  const expected = createHmac("sha256", secret)
-    .update(rawBody)
-    .digest("hex");
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
 
   const expectedBuf = Buffer.from(expected, "hex");
   const providedBuf = Buffer.from(signature, "hex");
-  if (
-    expectedBuf.length !== providedBuf.length ||
-    expectedBuf.length === 0
-  ) {
+  if (expectedBuf.length !== providedBuf.length || expectedBuf.length === 0) {
     return false;
   }
   return timingSafeEqual(expectedBuf, providedBuf);
