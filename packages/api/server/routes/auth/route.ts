@@ -1,8 +1,16 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { APIError } from "better-auth/api";
-import { and, db, desc, eq } from "@repo/db";
-import { accountsTable, sessionsTable } from "@repo/db/schema";
+import { and, count, db, desc, eq } from "@repo/db";
+import {
+  accountsTable,
+  answersTable,
+  formsTable,
+  planPaymentsTable,
+  responsesTable,
+  sessionsTable,
+  usersTable,
+} from "@repo/db/schema";
 import { auth, authFeatures } from "@repo/services/auth";
 import { env, parseOrigins } from "@repo/services/env";
 
@@ -244,6 +252,8 @@ export const authRouter = router({
             subscriptionStatus: z.string().nullable().optional(),
             company: z.string().nullable().optional(),
             jobTitle: z.string().nullable().optional(),
+            timezone: z.string().optional(),
+            language: z.string().optional(),
           })
           .nullable(),
         session: z
@@ -270,6 +280,8 @@ export const authRouter = router({
               subscriptionStatus: user.subscriptionStatus ?? null,
               company: user.company ?? null,
               jobTitle: user.jobTitle ?? null,
+              timezone: user.timezone ?? "UTC",
+              language: user.language ?? "en",
             }
           : null,
         session: session
@@ -315,11 +327,16 @@ export const authRouter = router({
         return { success: true };
       }
 
-      await assertNotLimited(
-        `auth:verify:${ctx.user.id}`,
-        5,
-        "Too many verification emails, please try again later.",
-      );
+      const verificationLimit = await rateLimit(`auth:verify:${ctx.user.id}`, {
+        limit: 3,
+        windowMs: 60 * 60_000,
+      });
+      if (verificationLimit.limited) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many verification emails, please try again later.",
+        });
+      }
 
       try {
         await auth.api.sendVerificationEmail({
@@ -508,6 +525,215 @@ export const authRouter = router({
         }));
     }),
 
+  getSignInMethods: protectedProcedure
+    .input(zodUndefinedModel)
+    .output(z.object({ hasPassword: z.boolean(), providers: z.array(z.string()) }))
+    .query(async ({ ctx }) => {
+      const rows = await db
+        .select({ providerId: accountsTable.providerId })
+        .from(accountsTable)
+        .where(eq(accountsTable.userId, ctx.user.id))
+        .execute();
+      return {
+        hasPassword: rows.some((row) => row.providerId === "credential"),
+        providers: [
+          ...new Set(
+            rows.filter((row) => row.providerId !== "credential").map((row) => row.providerId),
+          ),
+        ],
+      };
+    }),
+
+  changePassword: protectedProcedure
+    .meta({ openapi: { method: "POST", path: "/auth/change-password", tags: TAGS } })
+    .input(
+      z.object({
+        currentPassword: z.string().min(1).max(128),
+        newPassword: z
+          .string()
+          .min(12)
+          .max(128)
+          .regex(/[a-z]/, "Include a lowercase letter")
+          .regex(/[A-Z]/, "Include an uppercase letter")
+          .regex(/[0-9]/, "Include a number")
+          .refine((value) => !/\s/.test(value), "Password cannot contain spaces"),
+      }),
+    )
+    .output(z.object({ success: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      await assertNotLimited(
+        `auth:password-change:${ctx.user.id}`,
+        5,
+        "Too many password change attempts. Try again later.",
+      );
+      const [credential] = await db
+        .select({ id: accountsTable.id })
+        .from(accountsTable)
+        .where(
+          and(eq(accountsTable.userId, ctx.user.id), eq(accountsTable.providerId, "credential")),
+        )
+        .limit(1)
+        .execute();
+      if (!credential) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "This account does not use password sign-in.",
+        });
+      }
+
+      try {
+        await auth.api.changePassword({
+          body: {
+            currentPassword: input.currentPassword,
+            newPassword: input.newPassword,
+            revokeOtherSessions: true,
+          },
+          headers: ctx.headers,
+        });
+      } catch (error) {
+        if (error instanceof APIError) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Current password is incorrect or the new password was rejected.",
+          });
+        }
+        throw error;
+      }
+      return { success: true };
+    }),
+
+  deleteSummary: protectedProcedure
+    .input(zodUndefinedModel)
+    .output(z.object({ forms: z.number().int(), responses: z.number().int() }))
+    .query(async ({ ctx }) => {
+      const [formCount, responseCount] = await Promise.all([
+        db
+          .select({ total: count() })
+          .from(formsTable)
+          .where(eq(formsTable.ownerId, ctx.user.id))
+          .execute(),
+        db
+          .select({ total: count() })
+          .from(responsesTable)
+          .innerJoin(formsTable, eq(formsTable.id, responsesTable.formId))
+          .where(eq(formsTable.ownerId, ctx.user.id))
+          .execute(),
+      ]);
+      return {
+        forms: Number(formCount[0]?.total ?? 0),
+        responses: Number(responseCount[0]?.total ?? 0),
+      };
+    }),
+
+  exportMyData: protectedProcedure
+    .meta({ openapi: { method: "GET", path: "/profile/export", tags: TAGS } })
+    .input(zodUndefinedModel)
+    .output(z.object({ filename: z.string(), json: z.string() }))
+    .query(async ({ ctx }) => {
+      await assertNotLimited(
+        `auth:export:${ctx.user.id}`,
+        3,
+        "Too many export requests. Please try again later.",
+      );
+      const [user, forms, payments] = await Promise.all([
+        db
+          .select({
+            name: usersTable.name,
+            email: usersTable.email,
+            emailVerified: usersTable.emailVerified,
+            image: usersTable.image,
+            company: usersTable.company,
+            jobTitle: usersTable.jobTitle,
+            timezone: usersTable.timezone,
+            language: usersTable.language,
+            notificationPreferences: usersTable.notificationPreferences,
+            createdAt: usersTable.createdAt,
+          })
+          .from(usersTable)
+          .where(eq(usersTable.id, ctx.user.id))
+          .limit(1)
+          .execute(),
+        db
+          .select({
+            id: formsTable.id,
+            title: formsTable.title,
+            description: formsTable.description,
+            slug: formsTable.slug,
+            status: formsTable.status,
+            visibility: formsTable.visibility,
+            archived: formsTable.archived,
+            createdAt: formsTable.createdAt,
+            updatedAt: formsTable.updatedAt,
+          })
+          .from(formsTable)
+          .where(eq(formsTable.ownerId, ctx.user.id))
+          .execute(),
+        db
+          .select({
+            plan: planPaymentsTable.planId,
+            cycle: planPaymentsTable.cycle,
+            amount: planPaymentsTable.amount,
+            currency: planPaymentsTable.currency,
+            status: planPaymentsTable.status,
+            paymentId: planPaymentsTable.razorpayPaymentId,
+            createdAt: planPaymentsTable.createdAt,
+            paidAt: planPaymentsTable.paidAt,
+            periodStart: planPaymentsTable.periodStart,
+            periodEnd: planPaymentsTable.periodEnd,
+          })
+          .from(planPaymentsTable)
+          .where(eq(planPaymentsTable.userId, ctx.user.id))
+          .execute(),
+      ]);
+      if (!user[0]) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+      const responses =
+        forms.length === 0
+          ? []
+          : await db
+              .select({
+                id: responsesTable.id,
+                formId: responsesTable.formId,
+                submittedAt: responsesTable.submittedAt,
+                device: responsesTable.device,
+                browser: responsesTable.browser,
+              })
+              .from(responsesTable)
+              .innerJoin(formsTable, eq(formsTable.id, responsesTable.formId))
+              .where(eq(formsTable.ownerId, ctx.user.id))
+              .execute();
+      const answers =
+        responses.length === 0
+          ? []
+          : await db
+              .select({
+                responseId: answersTable.responseId,
+                fieldId: answersTable.fieldId,
+                value: answersTable.value,
+              })
+              .from(answersTable)
+              .innerJoin(responsesTable, eq(responsesTable.id, answersTable.responseId))
+              .innerJoin(formsTable, eq(formsTable.id, responsesTable.formId))
+              .where(eq(formsTable.ownerId, ctx.user.id))
+              .execute();
+      return {
+        filename: "formly-account-export.json",
+        json: JSON.stringify(
+          {
+            exportedAt: new Date().toISOString(),
+            profile: user[0],
+            forms,
+            responses: responses.map((response) => ({
+              ...response,
+              answers: answers.filter((answer) => answer.responseId === response.id),
+            })),
+            payments,
+          },
+          null,
+          2,
+        ),
+      };
+    }),
+
   /** Revoke one of the current user's sessions by id. */
   revokeSession: protectedProcedure
     .meta({
@@ -529,6 +755,12 @@ export const authRouter = router({
 
       if (!target) {
         return { success: true, signedOut: false };
+      }
+      if (input.sessionId === ctx.session?.session?.id) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The current session cannot be revoked here.",
+        });
       }
 
       await auth.api.revokeSession({
@@ -558,6 +790,42 @@ export const authRouter = router({
       return { success: true };
     }),
 
+  deleteSession: protectedProcedure
+    .meta({
+      openapi: { method: "DELETE", path: "/sessions/{sessionId}", tags: TAGS },
+    })
+    .input(z.object({ sessionId: z.string().min(1).max(255) }))
+    .output(z.object({ success: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      if (input.sessionId === ctx.session?.session?.id) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The current session cannot be revoked here.",
+        });
+      }
+      const [target] = await db
+        .select({ token: sessionsTable.token })
+        .from(sessionsTable)
+        .where(and(eq(sessionsTable.id, input.sessionId), eq(sessionsTable.userId, ctx.user.id)))
+        .limit(1)
+        .execute();
+      if (target) {
+        await auth.api.revokeSession({ body: { token: target.token }, headers: ctx.headers });
+      }
+      return { success: true };
+    }),
+
+  deleteOtherSessions: protectedProcedure
+    .meta({
+      openapi: { method: "DELETE", path: "/sessions/others", tags: TAGS },
+    })
+    .input(zodUndefinedModel)
+    .output(z.object({ success: z.boolean() }))
+    .mutation(async ({ ctx }) => {
+      await auth.api.revokeOtherSessions({ headers: ctx.headers });
+      return { success: true };
+    }),
+
   /**
    * Permanently delete the signed-in user's account. Active paid
    * subscriptions are cancelled first so deleting an account cannot leave a
@@ -574,6 +842,7 @@ export const authRouter = router({
     .input(
       z.object({
         password: z.string().min(1).max(128).optional(),
+        confirmation: z.string().trim().min(1).max(255),
       }),
     )
     .output(z.object({ success: z.boolean() }))
@@ -583,6 +852,16 @@ export const authRouter = router({
         5,
         "Too many delete attempts, please try again later.",
       );
+
+      if (
+        input.confirmation !== "DELETE" &&
+        input.confirmation.trim().toLowerCase() !== ctx.user.email.toLowerCase()
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Type DELETE or your account email to confirm.",
+        });
+      }
 
       const [credential] = await db
         .select({ id: accountsTable.id })
@@ -619,11 +898,14 @@ export const authRouter = router({
         }
       }
 
-      if (
-        ctx.user.subscriptionId &&
-        !isEndedStatus(ctx.user.subscriptionStatus) &&
-        razorpayConfigured()
-      ) {
+      if (ctx.user.subscriptionId && !isEndedStatus(ctx.user.subscriptionStatus)) {
+        if (!razorpayConfigured()) {
+          throw new TRPCError({
+            code: "SERVICE_UNAVAILABLE",
+            message:
+              "Your active subscription could not be cancelled. Please try again or contact support.",
+          });
+        }
         try {
           await cancelRazorpaySubscription(ctx.user.subscriptionId);
         } catch {

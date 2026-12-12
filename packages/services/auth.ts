@@ -1,8 +1,4 @@
-import {
-  betterAuth,
-  type Auth,
-  type BetterAuthOptions,
-} from "better-auth";
+import { betterAuth, type Auth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { toNodeHandler } from "better-auth/node";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
@@ -89,23 +85,14 @@ async function getSsoProviderLimit(user: { id: string }): Promise<number> {
 
 const authGuard = createAuthMiddleware(async (ctx) => {
   if (ctx.path === "/sign-in/sso") {
-    const email =
-      typeof ctx.body?.email === "string"
-        ? ctx.body.email.trim().toLowerCase()
-        : "";
-    const emailDomain =
-      email.includes("@") ? email.slice(email.lastIndexOf("@") + 1) : "";
+    const email = typeof ctx.body?.email === "string" ? ctx.body.email.trim().toLowerCase() : "";
+    const emailDomain = email.includes("@") ? email.slice(email.lastIndexOf("@") + 1) : "";
     const requestedDomain =
-      typeof ctx.body?.domain === "string"
-        ? ctx.body.domain.trim().toLowerCase()
-        : "";
-    const providerId =
-      typeof ctx.body?.providerId === "string" ? ctx.body.providerId : "";
+      typeof ctx.body?.domain === "string" ? ctx.body.domain.trim().toLowerCase() : "";
+    const providerId = typeof ctx.body?.providerId === "string" ? ctx.body.providerId : "";
     const conditions = [
       ...(emailDomain ? [eq(ssoProviderTable.domain, emailDomain)] : []),
-      ...(requestedDomain
-        ? [eq(ssoProviderTable.domain, requestedDomain)]
-        : []),
+      ...(requestedDomain ? [eq(ssoProviderTable.domain, requestedDomain)] : []),
       ...(providerId ? [eq(ssoProviderTable.providerId, providerId)] : []),
     ];
     if (conditions.length === 0) return;
@@ -116,12 +103,7 @@ const authGuard = createAuthMiddleware(async (ctx) => {
       .innerJoin(usersTable, eq(usersTable.id, ssoProviderTable.userId))
       .where(or(...conditions))
       .execute();
-    if (
-      providers.some(
-        (provider) =>
-          provider.plan !== "enterprise" || !provider.domainVerified,
-      )
-    ) {
+    if (providers.some((provider) => provider.plan !== "enterprise" || !provider.domainVerified)) {
       throw new APIError("FORBIDDEN", {
         message: "SAML sign-in is unavailable for this provider",
       });
@@ -259,6 +241,16 @@ const authConfig = {
         input: false,
       },
       jobTitle: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      timezone: {
+        type: "string",
+        required: false,
+        input: false,
+      },
+      language: {
         type: "string",
         required: false,
         input: false,

@@ -24,6 +24,7 @@ import {
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
+import { Skeleton } from "~/components/ui/skeleton";
 import { cn } from "~/lib/utils";
 import { PlanCards } from "~/components/marketing/plan-cards";
 import { PublicFormCard } from "~/components/public/public-form-card";
@@ -184,7 +185,12 @@ const TESTIMONIALS = [
 export function LandingPage() {
   useScrollToHash();
   const [billing, setBilling] = useState<Billing>("yearly");
-  const { plans } = usePlanCatalogue(billing);
+  const {
+    plans,
+    isLoading: plansLoading,
+    isError: plansError,
+    refetch: refetchPlans,
+  } = usePlanCatalogue(billing);
   const themeCatalogue = trpc.theme.getMarketplace.useQuery({
     page: 1,
     pageSize: 1,
@@ -658,7 +664,24 @@ export function LandingPage() {
             ))}
           </div>
 
-          <PlanCards plans={plans} billing={billing} className="mt-10" />
+          {plansLoading ? (
+            <div className="mt-10 grid gap-5 lg:grid-cols-3" aria-label="Loading pricing plans">
+              {Array.from({ length: 3 }, (_, index) => (
+                <Skeleton key={index} className="h-[26rem] rounded-2xl" />
+              ))}
+            </div>
+          ) : plansError ? (
+            <div className="mt-10 flex flex-col items-center gap-3 text-center">
+              <p className="text-muted-foreground text-sm" role="status">
+                Pricing is temporarily unavailable. Please try again shortly.
+              </p>
+              <Button variant="outline" size="sm" onClick={() => void refetchPlans()}>
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <PlanCards plans={plans} billing={billing} className="mt-10" />
+          )}
 
           <p className="text-muted-foreground mt-10 text-center text-sm">
             Need the full breakdown?{" "}

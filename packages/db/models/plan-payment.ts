@@ -11,7 +11,12 @@ import {
 
 import { billingCurrencyEnum, billingCycleEnum, userPlanEnum, usersTable } from "./user";
 
-export const planPaymentStatusEnum = pgEnum("plan_payment_status", ["created", "paid", "failed"]);
+export const planPaymentStatusEnum = pgEnum("plan_payment_status", [
+  "created",
+  "paid",
+  "failed",
+  "refunded",
+]);
 
 export const planPaymentsTable = pgTable(
   "plan_payments",
@@ -24,11 +29,14 @@ export const planPaymentsTable = pgTable(
     cycle: billingCycleEnum("cycle").notNull(),
     amount: integer("amount").notNull(),
     currency: billingCurrencyEnum("currency").notNull(),
-    razorpayOrderId: varchar("razorpay_order_id", { length: 255 }).notNull().unique(),
+    razorpayOrderId: varchar("razorpay_order_id", { length: 255 }).unique(),
+    razorpaySubscriptionId: varchar("razorpay_subscription_id", { length: 64 }),
     razorpayPaymentId: varchar("razorpay_payment_id", { length: 255 }),
     status: planPaymentStatusEnum("status").default("created").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     paidAt: timestamp("paid_at"),
+    periodStart: timestamp("period_start"),
+    periodEnd: timestamp("period_end"),
   },
   (table) => [
     uniqueIndex("plan_payments_razorpay_payment_id_unique").on(table.razorpayPaymentId),

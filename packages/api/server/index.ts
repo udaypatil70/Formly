@@ -16,6 +16,7 @@ import { subscriptionRouter } from "./routes/subscription/route";
 import { planRouter } from "./routes/plan/route";
 import { usageRouter } from "./routes/usage/route";
 import { auditRouter } from "./routes/audit/route";
+import { profileRouter } from "./routes/profile/route";
 
 export const serverRouter = router({
   health: healthRouter,
@@ -34,6 +35,7 @@ export const serverRouter = router({
   plan: planRouter,
   usage: usageRouter,
   audit: auditRouter,
+  profile: profileRouter,
 });
 
 export { createContext } from "./context";

@@ -157,6 +157,7 @@ export function usePlanCatalogue(billing: Billing, currency?: BillingCurrency) {
     billingCurrency: selectedCurrency,
     isLoading: query.isLoading,
     isError: query.isError,
+    refetch: query.refetch,
   };
 }
 

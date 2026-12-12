@@ -135,6 +135,10 @@ export async function createPlanOrderForUser(input: {
     throw error;
   }
 
+  if (order.currency !== currency) {
+    throw new PlanPaymentError("Razorpay returned an unexpected payment currency.", 503);
+  }
+
   await db
     .insert(planPaymentsTable)
     .values({
@@ -154,7 +158,7 @@ export async function createPlanOrderForUser(input: {
   return {
     orderId: order.id,
     amount: order.amountPaise,
-    currency: order.currency,
+    currency,
     keyId: config.keyId,
     name: user.name,
     email: user.email,
@@ -239,25 +243,6 @@ async function activatePlanPayment(
       return { activated: false, alreadyPaid: true };
     }
 
-    const [updatedPayment] = await tx
-      .update(planPaymentsTable)
-      .set({
-        status: "paid",
-        razorpayPaymentId: paymentId,
-        paidAt: new Date(),
-      })
-      .where(
-        and(
-          eq(planPaymentsTable.id, locked.id),
-          or(eq(planPaymentsTable.status, "created"), eq(planPaymentsTable.status, "failed")),
-        ),
-      )
-      .returning({ id: planPaymentsTable.id })
-      .execute();
-    if (!updatedPayment) {
-      return { activated: false, alreadyPaid: true };
-    }
-
     const [user] = await tx
       .select({
         plan: usersTable.plan,
@@ -275,6 +260,26 @@ async function activatePlanPayment(
 
     const now = new Date();
     const currentPlan = getEffectivePlanKey(user, now);
+    const startsAt =
+      currentPlan === locked.planId && user.planExpiresAt && user.planExpiresAt > now
+        ? user.planExpiresAt
+        : now;
+    const periodEnd = getPlanExpiryDate(startsAt, locked.cycle);
+
+    const [updatedPayment] = await tx
+      .update(planPaymentsTable)
+      .set({
+        status: "paid",
+        razorpayPaymentId: paymentId,
+        paidAt: now,
+        periodStart: startsAt,
+        periodEnd,
+      })
+      .where(eq(planPaymentsTable.id, locked.id))
+      .returning({ id: planPaymentsTable.id })
+      .execute();
+    if (!updatedPayment) return { activated: false, alreadyPaid: true };
+
     if (user.subscriptionId && isPaidStatus(user.subscriptionStatus)) {
       return { activated: false, alreadyPaid: false };
     }
@@ -282,10 +287,6 @@ async function activatePlanPayment(
       return { activated: false, alreadyPaid: false };
     }
 
-    const startsAt =
-      currentPlan === locked.planId && user.planExpiresAt && user.planExpiresAt > now
-        ? user.planExpiresAt
-        : now;
     await tx
       .update(usersTable)
       .set({
@@ -294,7 +295,7 @@ async function activatePlanPayment(
         planStatus: "active",
         planStartedAt:
           currentPlan === locked.planId && user.planStartedAt ? user.planStartedAt : startsAt,
-        planExpiresAt: getPlanExpiryDate(startsAt, locked.cycle),
+        planExpiresAt: periodEnd,
         planUpdatedAt: now,
       })
       .where(eq(usersTable.id, locked.userId))
@@ -315,6 +316,11 @@ type RazorpayPaymentWebhook = {
         currency?: string;
       };
     };
+    refund?: {
+      entity?: {
+        payment_id?: string;
+      };
+    };
   };
 };
 
@@ -323,8 +329,32 @@ export async function applyRazorpayPlanPaymentEvent(
   payload: RazorpayPaymentWebhook,
 ): Promise<{ handled: boolean }> {
   const event = payload.event;
-  if (event !== "payment.captured" && event !== "payment.failed") {
+  if (
+    event !== "payment.captured" &&
+    event !== "payment.failed" &&
+    event !== "payment.refunded" &&
+    event !== "refund.processed"
+  ) {
     return { handled: false };
+  }
+
+  if (event === "payment.refunded" || event === "refund.processed") {
+    const paymentId =
+      payload.payload?.payment?.entity?.id ?? payload.payload?.refund?.entity?.payment_id;
+    if (!paymentId) return { handled: false };
+    const [payment] = await db
+      .select({ id: planPaymentsTable.id })
+      .from(planPaymentsTable)
+      .where(eq(planPaymentsTable.razorpayPaymentId, paymentId))
+      .limit(1)
+      .execute();
+    if (!payment) return { handled: false };
+    await db
+      .update(planPaymentsTable)
+      .set({ status: "refunded" })
+      .where(and(eq(planPaymentsTable.id, payment.id), eq(planPaymentsTable.status, "paid")))
+      .execute();
+    return { handled: true };
   }
 
   const entity = payload.payload?.payment?.entity;

@@ -76,7 +76,7 @@ const envSchema = z.object({
   FORGOT_PASSWORD_ENABLED: booleanFlag(true),
   /** Block sign-in until the user clicks the emailed verification link. */
   REQUIRE_EMAIL_VERIFICATION: booleanFlag(false),
-  NODE_ENV: z.enum(["development", "prod"]).default("development"),
+  NODE_ENV: z.enum(["development", "production", "prod"]).default("development"),
   /**
    * Set to the proxy header carrying the real client IP (e.g.
    * "x-forwarded-for") when running behind a load balancer. Left unset, the

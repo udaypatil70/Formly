@@ -35,10 +35,24 @@ const subscriptionOutput = z.object({
   proPlanConfigured: z.boolean(),
 });
 
+const profileLanguages = ["en", "es", "fr", "de", "hi", "ja", "pt"] as const;
+const profileTimezones = [
+  "UTC",
+  "America/Los_Angeles",
+  "America/New_York",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Kolkata",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+] as const;
+
 const updateProfileInput = z.object({
-  name: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(80),
   company: z.string().trim().max(120).nullable().optional(),
   jobTitle: z.string().trim().max(120).nullable().optional(),
+  timezone: z.enum(profileTimezones).optional(),
+  language: z.enum(profileLanguages).optional(),
 });
 
 type SubscriptionView = z.infer<typeof subscriptionOutput>;
@@ -222,6 +236,7 @@ export const subscriptionRouter = router({
         .set({
           subscriptionId: subscription.id,
           subscriptionStatus: subscription.status ?? "created",
+          billingCycle: "monthly",
           subscriptionSyncedAt: new Date(),
         })
         .where(eq(usersTable.id, ctx.user.id))
@@ -386,26 +401,50 @@ export const subscriptionRouter = router({
     .input(updateProfileInput)
     .output(
       z.object({
+        id: z.string().uuid(),
         name: z.string(),
+        email: z.string().email(),
+        emailVerified: z.boolean(),
+        image: z.string().nullable(),
         company: z.string().nullable(),
         jobTitle: z.string().nullable(),
+        timezone: z.string(),
+        language: z.string(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      await db
+      const [updated] = await db
         .update(usersTable)
         .set({
           name: input.name,
           company: input.company ?? null,
           jobTitle: input.jobTitle ?? null,
+          ...(input.timezone ? { timezone: input.timezone } : {}),
+          ...(input.language ? { language: input.language } : {}),
         })
         .where(eq(usersTable.id, ctx.user.id))
+        .returning({
+          id: usersTable.id,
+          name: usersTable.name,
+          email: usersTable.email,
+          emailVerified: usersTable.emailVerified,
+          image: usersTable.image,
+          company: usersTable.company,
+          jobTitle: usersTable.jobTitle,
+          timezone: usersTable.timezone,
+          language: usersTable.language,
+        })
         .execute();
+      if (!updated) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+      }
 
       return {
-        name: input.name,
-        company: input.company ?? null,
-        jobTitle: input.jobTitle ?? null,
+        ...updated,
+        emailVerified: updated.emailVerified ?? false,
+        image: updated.image ?? null,
+        company: updated.company ?? null,
+        jobTitle: updated.jobTitle ?? null,
       };
     }),
 });
