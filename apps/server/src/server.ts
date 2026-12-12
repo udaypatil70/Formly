@@ -1,10 +1,5 @@
-import express, {
-  type NextFunction,
-  type Request,
-  type Response,
-} from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { logger } from "@repo/logger";
-import cors from "cors";
 
 import * as trpcExpress from "@trpc/server/adapters/express";
 import { generateOpenApiDocument, createOpenApiExpressMiddleware } from "trpc-to-openapi";
@@ -18,6 +13,7 @@ import { env } from "./env";
 import { uploadsRouter } from "./uploads";
 import { paymentsRouter } from "./payments";
 import { securityHeaders, enforceTrustedOrigin } from "./security";
+import { createCorsMiddleware } from "./cors";
 import { analyticsEventsRouter } from "./analytics-events-route";
 
 export const app = express();
@@ -36,26 +32,9 @@ const openApiDocument = generateOpenApiDocument(serverRouter, {
   baseUrl: env.BASE_URL.concat("/api"),
 });
 
-// FRONTEND_URL may hold a comma-separated list of allowed origins
-// (e.g. "https://app.vercel.app,https://app-git-main.vercel.app").
-const allowedOrigins = env.FRONTEND_URL.split(",")
-  .map((value) => value.trim())
-  .filter(Boolean);
-
 app.use(securityHeaders);
-app.use(enforceTrustedOrigin(allowedOrigins));
-
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(null, false);
-    },
-    credentials: true,
-  }),
-);
+app.use(enforceTrustedOrigin(env.allowedOrigins));
+app.use(createCorsMiddleware(env.allowedOrigins));
 
 // Mount before JSON parsing so Better Auth can read the original request stream.
 app.use("/auth", authHandler);
@@ -88,10 +67,7 @@ app.get("/ready", async (_req, res) => {
     await Promise.race([
       db.execute(sql`select 1`),
       new Promise((_resolve, reject) => {
-        timeout = setTimeout(
-          () => reject(new Error("Readiness check timed out")),
-          2_000,
-        );
+        timeout = setTimeout(() => reject(new Error("Readiness check timed out")), 2_000);
       }),
     ]);
     return res.json({ status: "ok", db: "up" });
@@ -116,10 +92,7 @@ app.use("/docs", apiReference({ url: "/openapi.json" }));
 // File uploads + downloads (multipart endpoint + immutable file serving).
 app.use(uploadsRouter(env.UPLOADS_DIR));
 
-app.use(
-  "/api/payments",
-  paymentsRouter(),
-);
+app.use("/api/payments", paymentsRouter());
 
 app.use(analyticsEventsRouter());
 
@@ -157,9 +130,7 @@ app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
           : undefined
       : undefined;
   const status =
-    typeof rawStatus === "number" && rawStatus >= 400 && rawStatus <= 599
-      ? rawStatus
-      : 500;
+    typeof rawStatus === "number" && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 500;
 
   logger.error("Unhandled request error", {
     error,

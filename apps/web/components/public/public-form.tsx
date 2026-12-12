@@ -17,6 +17,7 @@ import {
 import { Textarea } from "~/components/ui/textarea";
 import { cn } from "~/lib/utils";
 import { getApiOrigin } from "~/lib/api-origin";
+import { getVisitorId } from "~/lib/visitor";
 import { loadRazorpayCheckoutScript } from "~/lib/razorpay";
 import { backgroundStyle, fontFamilyFor } from "~/lib/theme-utils";
 import { trpc } from "~/trpc/client";
@@ -413,6 +414,8 @@ function FileUploadInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const file: FileAnswer | null =
     value && typeof value === "object" && !Array.isArray(value) ? (value as FileAnswer) : null;
@@ -428,6 +431,10 @@ function FileUploadInput({
       setError(`File type "${f.type || "unknown"}" is not allowed`);
       return;
     }
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setError("Please complete the verification before uploading.");
+      return;
+    }
 
     setUploading(true);
     setError(null);
@@ -438,8 +445,11 @@ function FileUploadInput({
       // The server binds the upload to this field and enforces its maxSize and
       // allowedTypes; without it the upload is rejected.
       fd.append("fieldId", field.id);
+      if (turnstileToken) fd.append("turnstileToken", turnstileToken);
+      const visitorId = getVisitorId();
       const res = await fetch(`${getApiOrigin()}/upload`, {
         method: "POST",
+        headers: visitorId ? { "x-formly-visitor": visitorId } : undefined,
         body: fd,
       });
       const json = (await res.json()) as {
@@ -465,6 +475,8 @@ function FileUploadInput({
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
+      setTurnstileToken("");
+      setTurnstileResetKey((key) => key + 1);
     }
   };
 
@@ -511,6 +523,14 @@ function FileUploadInput({
           />
         </label>
       )}
+      {TURNSTILE_SITE_KEY && !file ? (
+        <TurnstileWidget
+          siteKey={TURNSTILE_SITE_KEY}
+          onToken={setTurnstileToken}
+          onExpire={() => setTurnstileToken("")}
+          resetKey={turnstileResetKey}
+        />
+      ) : null}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </div>
   );

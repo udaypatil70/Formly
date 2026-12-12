@@ -1,38 +1,21 @@
 import { z } from "zod";
 
-/**
- * FRONTEND_URL may hold a comma-separated list of allowed origins
- * (e.g. "https://app.vercel.app,https://app-git-main.vercel.app"), so it is
- * validated per entry rather than as a single URL.
- */
+import {
+  isValidCookieDomain,
+  isValidOriginList,
+  normalizeCookieDomain,
+  parseOrigins,
+  resolveAllowedOrigins,
+} from "./origins";
+
 const originList = z
   .string()
+  .trim()
+  .min(1)
   .default("http://localhost:3000")
-  .refine(
-    (value) => {
-      const entries = parseOrigins(value);
-      return entries.length > 0 && entries.every((entry) => isHttpUrl(entry));
-    },
-    {
-      message: "FRONTEND_URL must be a comma-separated list of http(s) origins",
-    },
-  );
-
-function parseOrigins(value: string): string[] {
-  return value
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
-}
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+  .refine(isValidOriginList, {
+    message: "FRONTEND_URL must be a comma-separated list of http(s) origins",
+  });
 
 /** Env flags are strings; avoid `z.coerce.boolean()`, where "false" is truthy. */
 const booleanFlag = (defaultValue: boolean) =>
@@ -60,6 +43,26 @@ const envSchema = z.object({
   BETTER_AUTH_SECRET: authSecret,
   BETTER_AUTH_URL: z.string().url().default("http://localhost:8000"),
   FRONTEND_URL: originList,
+  CORS_EXTRA_ORIGINS: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => value || undefined)
+    .refine((value) => value === undefined || isValidOriginList(value), {
+      message: "CORS_EXTRA_ORIGINS must be a comma-separated list of http(s) origins",
+    }),
+  AUTH_COOKIE_DOMAIN: z
+    .string()
+    .trim()
+    .optional()
+    .transform((value) => value || undefined)
+    .refine((value) => value === undefined || isValidCookieDomain(value), {
+      message: "AUTH_COOKIE_DOMAIN must be a valid domain such as .example.com",
+    }),
+  AUTH_COOKIE_SAME_SITE: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.enum(["lax", "strict", "none"]).default("lax"),
+  ),
   ADMIN_EMAILS: z
     .string()
     .optional()
@@ -105,7 +108,21 @@ function createEnv(env: NodeJS.ProcessEnv) {
       .join("; ");
     throw new Error(`Invalid environment configuration - ${details}`);
   }
-  return safeParseResult.data;
+
+  const data = safeParseResult.data;
+  const production = data.NODE_ENV === "production" || data.NODE_ENV === "prod";
+  if (production && !env.FRONTEND_URL?.trim()) {
+    throw new Error("Invalid environment configuration - FRONTEND_URL is required in production");
+  }
+
+  return {
+    ...data,
+    FRONTEND_URL: data.FRONTEND_URL.trim(),
+    AUTH_COOKIE_DOMAIN: data.AUTH_COOKIE_DOMAIN
+      ? normalizeCookieDomain(data.AUTH_COOKIE_DOMAIN)
+      : undefined,
+    allowedOrigins: resolveAllowedOrigins(data.FRONTEND_URL, data.CORS_EXTRA_ORIGINS),
+  };
 }
 
 export const env = createEnv(process.env);

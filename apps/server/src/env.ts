@@ -1,14 +1,20 @@
 import { z } from "zod";
+import { isValidOriginList, resolveAllowedOrigins } from "@repo/services/origins";
 
 const envSchema = z.object({
   PORT: z.string().optional(),
   NODE_ENV: z.enum(["development", "production", "prod"]).default("development"),
   BASE_URL: z.string().default("http://localhost:8000"),
-  FRONTEND_URL: z.string().default("http://localhost:3000"),
-  UPLOADS_DIR: z
+  FRONTEND_URL: z.string().trim().min(1).default("http://localhost:3000"),
+  CORS_EXTRA_ORIGINS: z
     .string()
-    .default("./uploads")
-    .describe("Directory for uploaded response files"),
+    .trim()
+    .optional()
+    .transform((value) => value || undefined)
+    .refine((value) => value === undefined || isValidOriginList(value), {
+      message: "CORS_EXTRA_ORIGINS must be a comma-separated list of http(s) origins",
+    }),
+  UPLOADS_DIR: z.string().default("./uploads").describe("Directory for uploaded response files"),
   UPLOAD_SIGNING_SECRET: z
     .string()
     .optional()
@@ -70,7 +76,9 @@ const envSchema = z.object({
     .int()
     .nonnegative()
     .default(86_400_000)
-    .describe("How often expired form drafts and old audit records are purged; 0 disables the worker"),
+    .describe(
+      "How often expired form drafts and old audit records are purged; 0 disables the worker",
+    ),
   AUDIT_LOG_RETENTION_DAYS: z.coerce
     .number()
     .int()
@@ -81,6 +89,7 @@ const envSchema = z.object({
     .string()
     .default("_formly")
     .describe("Subdomain prefix the TXT challenge is published under"),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
@@ -90,10 +99,21 @@ const envSchema = z.object({
     .describe("Razorpay plan id used for Pro subscriptions"),
 });
 
-function createEnv(env: NodeJS.ProcessEnv) {
-  const safeParseResult = envSchema.safeParse(env);
+function createEnv(rawEnv: NodeJS.ProcessEnv) {
+  const safeParseResult = envSchema.safeParse(rawEnv);
   if (!safeParseResult.success) throw new Error(safeParseResult.error.message);
-  return safeParseResult.data;
+
+  const data = safeParseResult.data;
+  const production = data.NODE_ENV === "production" || data.NODE_ENV === "prod";
+  if (production && !rawEnv.FRONTEND_URL?.trim()) {
+    throw new Error("FRONTEND_URL is required in production");
+  }
+
+  return {
+    ...data,
+    FRONTEND_URL: data.FRONTEND_URL.trim(),
+    allowedOrigins: resolveAllowedOrigins(data.FRONTEND_URL, data.CORS_EXTRA_ORIGINS),
+  };
 }
 
 export const env = createEnv(process.env);

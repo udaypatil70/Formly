@@ -6,7 +6,8 @@
     "start": "node dist/index.js",
     "dev": "dotenv -e ../../.env -- tsx watch ./src/index.ts",
     "build": "tsup",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "test": "tsx --test src/cors.test.ts"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",

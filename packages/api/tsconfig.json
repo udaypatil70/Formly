@@ -1,4 +1,4 @@
 {
   "extends": ["@repo/typescript-config/node.json"],
-  "include": ["server/", "client/"]
+  "include": ["server/", "client/", "shared/"]
 }
