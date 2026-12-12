@@ -1,21 +1,22 @@
-import { GlobeIcon, Link2Icon } from "lucide-react";
+import { GlobeIcon, LockKeyholeIcon } from "lucide-react";
 
 import { Badge } from "~/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
 type FormStatus = "draft" | "published" | "unpublished";
 type FormVisibility = "public" | "unlisted";
 
 const statusStyles: Record<FormStatus, string> = {
-  published: "border-transparent bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  unpublished: "border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  draft: "border-transparent bg-muted text-muted-foreground",
+  published: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  unpublished: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  draft: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
 };
 
 const statusDot: Record<FormStatus, string> = {
   published: "bg-emerald-500",
   unpublished: "bg-amber-500",
-  draft: "bg-muted-foreground/60",
+  draft: "bg-amber-500",
 };
 
 export function StatusBadge({
@@ -38,19 +39,28 @@ export function StatusBadge({
 
 export function VisibilityBadge({
   visibility,
-  className,
 }: {
   visibility: FormVisibility;
-  className?: string;
 }) {
+  const label = visibility === "public" ? "Public" : "Private";
+  const Icon = visibility === "public" ? GlobeIcon : LockKeyholeIcon;
+
   return (
-    <Badge variant="outline" className={cn("text-muted-foreground font-normal", className)}>
-      {visibility === "public" ? (
-        <GlobeIcon className="size-3" />
-      ) : (
-        <Link2Icon className="size-3" />
-      )}
-      {visibility}
-    </Badge>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          role="img"
+          aria-label={label}
+          tabIndex={0}
+          className="text-muted-foreground inline-flex size-6 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Icon className="size-3.5" aria-hidden="true" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent onClick={(event) => event.stopPropagation()}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
   );
 }

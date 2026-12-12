@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { ChevronsUpDownIcon, LogOutIcon, PlusIcon, UserIcon } from "lucide-react";
+import { ChevronsUpDownIcon, LogOutIcon, UserIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "~/components/ui/avatar";
 import { Button } from "~/components/ui/button";
@@ -52,11 +52,6 @@ export function DashboardHeader({ user }: DashboardHeaderProps) {
 
         <div className="flex items-center gap-2">
           <ThemeToggle />
-          <Button size="sm" onClick={() => navigate("/builder")}>
-            <PlusIcon />
-            <span className="hidden sm:inline">New Form</span>
-          </Button>
-
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 gap-2 px-2 data-[state=open]:bg-accent">
