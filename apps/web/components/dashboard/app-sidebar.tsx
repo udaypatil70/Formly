@@ -66,10 +66,10 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip="New Form">
+                <SidebarMenuButton asChild tooltip="New form">
                   <Link to="/builder" className={cn("text-emerald-500 dark:text-emerald-400")}>
                     <PlusIcon />
-                    <span>New Form</span>
+                    <span>New form</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

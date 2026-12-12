@@ -398,7 +398,7 @@ export function AnalyticsPage() {
             <span>Analytics</span>
             {formQuery.data && (
               <span className="text-muted-foreground min-w-0 break-words text-base font-normal">
-                Â· {formQuery.data.form.title}
+                · {formQuery.data.form.title}
               </span>
             )}
           </h1>
@@ -553,7 +553,7 @@ function DropOffCard({
           <div className="flex items-center justify-between pl-1 text-xs">
             <span className="text-muted-foreground">Drop-off before submit</span>
             <span className={cn(completionRate >= 0.4 ? "text-muted-foreground" : "font-medium text-red-500")}>
-              {dropPct}% Â· avg {formatDuration(avgCompletionSeconds)}
+              {dropPct}% · avg {formatDuration(avgCompletionSeconds)}
             </span>
           </div>
           <FunnelRow
@@ -591,7 +591,7 @@ function DropOffCard({
                   <div className="flex items-center justify-between gap-3 text-sm">
                     <span className="line-clamp-1">{field.label}</span>
                     <span className="text-muted-foreground shrink-0 tabular-nums">
-                      {field.totalResponses > 0 ? `${pct}%` : "\u2014"} Â·{" "}
+                      {field.totalResponses > 0 ? `${pct}%` : "\u2014"} ·{" "}
                       {field.answered}/{field.totalResponses}
                     </span>
                   </div>
@@ -627,7 +627,7 @@ function FunnelRow({
       <div className="flex items-center justify-between gap-3 text-sm">
         <span>{label}</span>
         <span className="text-muted-foreground tabular-nums">
-          {count.toLocaleString()} Â· {pct}%
+          {count.toLocaleString()} · {pct}%
         </span>
       </div>
       <div className="bg-muted h-3 w-full overflow-hidden rounded-md">
@@ -771,7 +771,7 @@ function FieldBreakdownCard({
             <div className="flex items-center justify-between gap-3 text-sm">
               <span className="line-clamp-1">{item.value}</span>
               <span className="text-muted-foreground shrink-0 tabular-nums">
-                {total > 0 ? Math.round((item.count / total) * 100) : 0}% Â·{" "}
+                {total > 0 ? Math.round((item.count / total) * 100) : 0}% ·{" "}
                 {item.count}
               </span>
             </div>

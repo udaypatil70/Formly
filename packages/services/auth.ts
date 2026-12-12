@@ -20,7 +20,6 @@ import {
 import { env } from "./env";
 import { isEmailConfigured, sendEmailVerificationEmail, sendPasswordResetEmail } from "./email";
 import { rateLimit } from "./rate-limit";
-import { verifyTurnstileToken } from "./turnstile";
 
 const emailVerificationEnabled = isEmailConfigured();
 const forgotPasswordEnabled = emailVerificationEnabled && env.FORGOT_PASSWORD_ENABLED;
@@ -140,16 +139,6 @@ const authGuard = createAuthMiddleware(async (ctx) => {
 
   if (email) {
     await enforceAuthRateLimit(action, email, ip);
-  }
-
-  const turnstileOk = await verifyTurnstileToken(
-    ctx.headers?.get("x-turnstile-token") ?? undefined,
-    ip,
-  );
-  if (!turnstileOk) {
-    throw new APIError("BAD_REQUEST", {
-      message: "Bot verification failed. Please retry.",
-    });
   }
 });
 

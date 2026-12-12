@@ -15,7 +15,6 @@ import { toast } from "sonner";
 
 import { getAuthEndpoints } from "~/lib/api-origin";
 import { trpc } from "~/trpc/client";
-import { TurnstileWidget } from "~/components/public/turnstile-widget";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -37,8 +36,6 @@ function getSafeReturnTo(searchParams: URLSearchParams): string | null {
   }
 }
 
-const TURNSTILE_SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "";
-
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -54,15 +51,12 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [ssoLoading, setSsoLoading] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState("");
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const handledQuery = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const canSubmit =
     Boolean(email.trim()) &&
     Boolean(password) &&
     (mode !== "sign-up" || Boolean(name.trim())) &&
-    (!TURNSTILE_SITE_KEY || Boolean(turnstileToken)) &&
     !loading;
 
   const homeFor = (user?: { role?: "admin" | "user" } | null) =>
@@ -151,11 +145,6 @@ export function LoginPage() {
       setError("Please enter your name");
       return;
     }
-    if (TURNSTILE_SITE_KEY && !turnstileToken) {
-      setError("Please complete the verification.");
-      return;
-    }
-
     setLoading(true);
     setError("");
 
@@ -178,10 +167,7 @@ export function LoginPage() {
 
       const response = await fetch(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(turnstileToken ? { "x-turnstile-token": turnstileToken } : {}),
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         credentials: "include",
       });
@@ -199,8 +185,6 @@ export function LoginPage() {
             ? "Verify your email before signing in. We just sent a fresh link to your inbox."
             : (body?.error?.message ?? body?.message ?? "Authentication failed");
         setError(message);
-        setTurnstileToken("");
-        setTurnstileResetKey((key) => key + 1);
         setLoading(false);
         return;
       }
@@ -210,8 +194,6 @@ export function LoginPage() {
           toast.success("Account created. Check your inbox to verify your email.");
           setMode("sign-in");
           setPassword("");
-          setTurnstileToken("");
-          setTurnstileResetKey((key) => key + 1);
           setLoading(false);
           return;
         }
@@ -228,8 +210,6 @@ export function LoginPage() {
       navigate(returnTo ?? homeFor(next.data?.user), { replace: true });
     } catch {
       setError("Couldn't reach the API server. Is it running?");
-      setTurnstileToken("");
-      setTurnstileResetKey((key) => key + 1);
       setLoading(false);
     }
   };
@@ -441,17 +421,6 @@ export function LoginPage() {
                     </button>
                   </div>
                 </div>
-
-                {TURNSTILE_SITE_KEY ? (
-                  <div className="w-full [&>div]:mx-auto">
-                    <TurnstileWidget
-                      siteKey={TURNSTILE_SITE_KEY}
-                      onToken={setTurnstileToken}
-                      onExpire={() => setTurnstileToken("")}
-                      resetKey={turnstileResetKey}
-                    />
-                  </div>
-                ) : null}
 
                 {error && (
                   <div

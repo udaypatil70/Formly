@@ -3,10 +3,12 @@ import { keepPreviousData } from "@tanstack/react-query";
 import {
   ArchiveIcon,
   ArrowLeftRightIcon,
+  CopyIcon,
   CreditCardIcon,
   TrendingUpIcon,
   EyeIcon,
   FilePlus2Icon,
+  FileTextIcon,
   InboxIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -16,7 +18,7 @@ import {
   SquareIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
 import { trpc } from "~/trpc/client";
@@ -35,6 +37,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~
 import { Tabs, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { StatusBadge, VisibilityBadge } from "./form-status-badge";
 
 export function MyFormsDashboard() {
@@ -132,7 +135,7 @@ export function MyFormsDashboard() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search formsâ€¦"
+              placeholder="Search forms..."
               className="h-9 w-56"
             />
           </div>
@@ -196,173 +199,214 @@ export function MyFormsDashboard() {
       ) : (
         <div className="bg-card overflow-hidden rounded-lg border">
           <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-[42%]">Form</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="hidden text-right sm:table-cell">Responses</TableHead>
-                <TableHead className="hidden text-right md:table-cell">Views</TableHead>
-                <TableHead className="hidden text-right md:table-cell">Updated</TableHead>
-                <TableHead className="w-12">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {forms.map((form) => (
-                <TableRow key={form.id} className="group">
-                  <TableCell className="max-w-0 min-w-0">
-                    <button
-                      className="flex w-full cursor-pointer items-start gap-2 text-left"
-                      onClick={() => navigate(`/builder/${form.id}`)}
-                    >
-                      <div className={archivedIconStyles(form.archived)}>
-                        <ArrowLeftRightIcon className="size-3.5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="truncate font-medium">{form.title}</div>
-                        <div className="text-muted-foreground truncate text-xs">
-                          /form/{form.slug}
-                        </div>
-                      </div>
-                    </button>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <StatusBadge status={form.status} />
-                      <VisibilityBadge visibility={form.visibility} />
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden text-right tabular-nums sm:table-cell">
-                    {form.responseCount}
-                  </TableCell>
-                  <TableCell className="hidden text-right tabular-nums md:table-cell">
-                    {form.viewCount}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground hidden text-right text-xs tabular-nums md:table-cell">
-                    {formatDate(form.updatedAt ?? form.createdAt)}
-                  </TableCell>
-                  <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="data-[state=open]:bg-accent"
-                          aria-label="Form actions"
-                        >
-                          <MoreHorizontalIcon />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        className="w-52"
-                      >
-                        <DropdownMenuItem onClick={() => navigate(`/builder/${form.id}`)}>
-                          <PencilIcon />
-                          Edit
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => navigate(`/responses/${form.id}`)}>
-                          <InboxIcon />
-                          View responses
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => navigate(`/analytics/${form.id}`)}>
-                          <TrendingUpIcon />
-                          Analytics
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => navigate(`/payments/${form.id}`)}>
-                          <CreditCardIcon />
-                          Payments
-                        </DropdownMenuItem>
-                        {form.status === "published" ? (
-                          <DropdownMenuItem
-                            disabled={isBusy}
-                            onClick={() =>
-                              void run(
-                                () => unpublishMutation.mutateAsync({ id: form.id }),
-                                "Form unpublished",
-                              )
-                            }
-                          >
-                            <SquareIcon />
-                            Unpublish
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem
-                            disabled={isBusy}
-                            onClick={() =>
-                              void run(
-                                () => publishMutation.mutateAsync({ id: form.id }),
-                                "Form published",
-                              )
-                            }
-                          >
-                            <PlayIcon />
-                            Publish
-                          </DropdownMenuItem>
-                        )}
-                        {form.status === "published" && (
-                          <DropdownMenuItem onClick={() => navigate(`/form/${form.slug}`)}>
-                            <EyeIcon />
-                            View live
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem onClick={() => setShareForm(form)}>
-                          <Share2Icon />
-                          Share
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            void run(
-                              () => cloneMutation.mutateAsync({ id: form.id }),
-                              "Form duplicated",
-                            )
-                          }
-                        >
-                          <ArrowLeftRightIcon />
-                          Duplicate
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        {form.archived ? (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              void run(
-                                () => restoreMutation.mutateAsync({ id: form.id }),
-                                "Form restored",
-                              )
-                            }
-                          >
-                            <RotateCcwIcon />
-                            Restore
-                          </DropdownMenuItem>
-                        ) : (
-                          <DropdownMenuItem
-                            onClick={() =>
-                              void run(
-                                () => archiveMutation.mutateAsync({ id: form.id }),
-                                "Form archived",
-                              )
-                            }
-                          >
-                            <ArchiveIcon />
-                            Archive
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={() => setDeleteForm({ id: form.id, title: form.title })}
-                        >
-                          <Trash2Icon />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-[42%] text-muted-foreground">Form</TableHead>
+                  <TableHead className="text-muted-foreground">Status</TableHead>
+                  <TableHead className="text-muted-foreground hidden text-right sm:table-cell">Responses</TableHead>
+                  <TableHead className="text-muted-foreground hidden text-right md:table-cell">Views</TableHead>
+                  <TableHead className="text-muted-foreground hidden text-right md:table-cell">Updated</TableHead>
+                  <TableHead className="w-24">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {forms.map((form) => (
+                  <TableRow
+                    key={form.id}
+                    className="group cursor-pointer hover:bg-muted/40"
+                    onClick={() => navigate(`/builder/${form.id}`)}
+                  >
+                    <TableCell className="max-w-0 min-w-0 p-3">
+                      <Link
+                        to={`/builder/${form.id}`}
+                        aria-label={`Edit ${form.title}`}
+                        className="flex w-full items-start gap-2 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <div className={archivedIconStyles(form.archived)}>
+                          <FileTextIcon className="size-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{form.title}</div>
+                          <div className="text-muted-foreground truncate text-xs">
+                            /form/{form.slug}
+                          </div>
+                        </div>
+                      </Link>
+                    </TableCell>
+                    <TableCell className="p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={form.status} />
+                        <VisibilityBadge visibility={form.visibility} />
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden p-3 text-right tabular-nums sm:table-cell">
+                      {form.responseCount === 0 ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        form.responseCount
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden p-3 text-right tabular-nums md:table-cell">
+                      {form.viewCount === 0 ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        form.viewCount
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden p-3 text-right text-xs tabular-nums md:table-cell">
+                      <UpdatedAt value={form.updatedAt ?? form.createdAt} />
+                    </TableCell>
+                    <TableCell className="p-3">
+                      <div className="flex items-center justify-end gap-1">
+                        {form.status === "published" && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="pointer-events-none opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                                aria-label="Copy public link"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void copyPublicLink(form);
+                                }}
+                              >
+                                <CopyIcon />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              Copy link
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="data-[state=open]:bg-accent"
+                              aria-label="Form actions"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              <MoreHorizontalIcon />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            className="w-52"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <DropdownMenuItem onClick={() => navigate(`/builder/${form.id}`)}>
+                              <PencilIcon />
+                              Edit
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => navigate(`/responses/${form.id}`)}>
+                              <InboxIcon />
+                              View responses
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => navigate(`/analytics/${form.id}`)}>
+                              <TrendingUpIcon />
+                              Analytics
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => navigate(`/payments/${form.id}`)}>
+                              <CreditCardIcon />
+                              Payments
+                            </DropdownMenuItem>
+                            {form.status === "published" ? (
+                              <DropdownMenuItem
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void run(
+                                    () => unpublishMutation.mutateAsync({ id: form.id }),
+                                    "Form unpublished",
+                                  )
+                                }
+                              >
+                                <SquareIcon />
+                                Unpublish
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void run(
+                                    () => publishMutation.mutateAsync({ id: form.id }),
+                                    "Form published",
+                                  )
+                                }
+                              >
+                                <PlayIcon />
+                                Publish
+                              </DropdownMenuItem>
+                            )}
+                            {form.status === "published" && (
+                              <DropdownMenuItem onClick={() => navigate(`/form/${form.slug}`)}>
+                                <EyeIcon />
+                                View live
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={() => setShareForm(form)}>
+                              <Share2Icon />
+                              Share
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                void run(
+                                  () => cloneMutation.mutateAsync({ id: form.id }),
+                                  "Form duplicated",
+                                )
+                              }
+                            >
+                              <ArrowLeftRightIcon />
+                              Duplicate
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            {form.archived ? (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  void run(
+                                    () => restoreMutation.mutateAsync({ id: form.id }),
+                                    "Form restored",
+                                  )
+                                }
+                              >
+                                <RotateCcwIcon />
+                                Restore
+                              </DropdownMenuItem>
+                            ) : (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  void run(
+                                    () => archiveMutation.mutateAsync({ id: form.id }),
+                                    "Form archived",
+                                  )
+                                }
+                              >
+                                <ArchiveIcon />
+                                Archive
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => setDeleteForm({ id: form.id, title: form.title })}
+                            >
+                              <Trash2Icon />
+                              Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         </div>
       )}
@@ -408,12 +452,78 @@ function archivedIconStyles(archived: boolean): string {
     : "text-primary flex size-8 shrink-0 items-center justify-center rounded-md border bg-primary/10";
 }
 
-function formatDate(value: string): string {
+function UpdatedAt({ value }: { value: string }) {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "â€”";
+  if (Number.isNaN(date.getTime())) return <span>—</span>;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <time
+          dateTime={date.toISOString()}
+          tabIndex={0}
+          className="cursor-help underline decoration-dotted underline-offset-2"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {formatRelativeDate(date)}
+        </time>
+      </TooltipTrigger>
+      <TooltipContent onClick={(event) => event.stopPropagation()}>
+        {date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" })}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function formatRelativeDate(date: Date, now = new Date()): string {
+  const relativeTime = new Intl.RelativeTimeFormat(undefined, {
+    numeric: "auto",
+    style: "narrow",
+  });
+  const difference = date.getTime() - now.getTime();
+  const absoluteDifference = Math.abs(difference);
+
+  if (absoluteDifference < 60_000) return relativeTime.format(0, "second");
+  if (absoluteDifference < 3_600_000) {
+    return relativeTime.format(Math.round(difference / 60_000), "minute");
+  }
+  if (absoluteDifference < 86_400_000) {
+    return relativeTime.format(Math.round(difference / 3_600_000), "hour");
+  }
+
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate()
+  ) {
+    return relativeTime.format(-1, "day").replace(/^./, (letter) => letter.toUpperCase());
+  }
+
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
-    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+    year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
   });
+}
+
+async function copyPublicLink(form: {
+  slug: string;
+  customDomain?: string | null;
+  customDomainStatus?: "pending" | "verified" | "failed" | null;
+}) {
+  const isDomainLive = Boolean(
+    form.customDomain && form.customDomainStatus === "verified",
+  );
+  const domainScheme = window.location.protocol === "http:" ? "http:" : "https:";
+  const publicUrl = isDomainLive
+    ? `${domainScheme}//${form.customDomain}`
+    : `${window.location.origin}/form/${form.slug}`;
+
+  try {
+    await navigator.clipboard.writeText(publicUrl);
+    toast.success("Link copied");
+  } catch {
+    toast.error("Clipboard unavailable in this browser");
+  }
 }
