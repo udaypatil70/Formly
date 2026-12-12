@@ -11,11 +11,11 @@ import { env } from "./env";
 async function init() {
   try {
     const server = http.createServer(expressApplication);
-    const PORT: number = env.PORT ? +env.PORT : 8000;
-    await startAnalyticsNotificationListener();
-    server.listen(PORT, () => {
+    const PORT: number = process.env.PORT ? Number(process.env.PORT) : 8000;
+    server.listen(PORT, "0.0.0.0", () => {
       logger.info(`http server is running on PORT ${PORT}`);
     });
+    void startAnalyticsNotificationListener();
 
     // Uploads a visitor abandons are never referenced by a submission, so they
     // are collected here rather than accumulating on disk forever.

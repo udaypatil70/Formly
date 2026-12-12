@@ -228,77 +228,127 @@ Create a PostgreSQL instance. Keep both connection strings:
 - **Internal URL** → used by the API service
 - **External URL** → used only for running migrations from your machine
 
-**2. API — Render (Web Service)**
+**2. API — Render Web Service**
+
+Use the repository root as the Render Root Directory so pnpm can see the
+workspace manifest and lockfile.
 
 | Setting | Value |
 |---|---|
-| Root Directory | `apps/server` |
-| Build Command | `pnpm install && pnpm build` |
-| Start Command | `node dist/index.js` |
-| Runtime | Node 22 |
+| Root Directory | `.` (repository root) |
+| Build Command | `pnpm install --frozen-lockfile && pnpm --filter @repo/server build` |
+| Start Command | `pnpm --filter @repo/server start` |
+| Node version | 22 or newer |
 
-Environment (no quotes, no trailing slashes):
+The server package already has `build` and `start` scripts. Its `tsup`
+configuration bundles `@repo/*` workspace dependencies into `dist`, so this
+build command includes the API's workspace packages without separate package
+build scripts.
+
+**3. Backend environment — Render**
+
+Required for this deployment:
 
 ```
-PORT=8000
-NODE_ENV=prod
-BASE_URL=https://<api>.onrender.com
+DATABASE_URL=<Neon PostgreSQL URL>
+BETTER_AUTH_SECRET=<random secret, at least 32 characters>
 BETTER_AUTH_URL=https://<api>.onrender.com
-FRONTEND_URL=https://<frontend-domain-or-vercel-url>
-BETTER_AUTH_SECRET=<long-random>
-DATABASE_URL=<Internal Database URL>
-ADMIN_EMAILS=you@example.com
-RAZORPAY_KEY_ID=...
-RAZORPAY_KEY_SECRET=...
-RAZORPAY_WEBHOOK_SECRET=...
-RAZORPAY_PRO_PLAN_ID=plan_...
-TURNSTILE_SECRET_KEY=...
+BASE_URL=https://<api>.onrender.com
+FRONTEND_URL=https://<frontend>.vercel.app
+NODE_ENV=prod
+AUTH_COOKIE_SAME_SITE=none
+TRUST_PROXY=1
 ```
 
-> CORS is enabled in all environments and restricted to the exact `FRONTEND_URL` origin. Set `FRONTEND_URL` to the frontend's deployed origin.
+Render supplies `PORT`. `AUTH_COOKIE_SAME_SITE=none` is needed for auth
+cookies between the separate Vercel and Render sites. `TRUST_PROXY=1` enables
+the single Render proxy hop for client IP handling. Keep `AUTH_COOKIE_DOMAIN`
+unset for the default separate Vercel and Render domains.
 
-**3. Migrations — run once from your machine**
+Backend environment variables:
 
-```powershell
-$env:DATABASE_URL="<External Database URL>"
-pnpm --filter @repo/db db:migrate
-```
+| Variable(s) | Required? | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Yes | Neon PostgreSQL connection |
+| `BETTER_AUTH_SECRET` | Yes | Auth signing/encryption secret; at least 32 characters |
+| `BETTER_AUTH_URL` | Yes | Public API origin used by Better Auth |
+| `BASE_URL` | Yes | Public API origin used to build absolute URLs |
+| `FRONTEND_URL` | Yes | Vercel origin allowed by CORS and auth |
+| `NODE_ENV` | Yes | Set to `prod` (the value accepted by the shared service/logger config) |
+| `AUTH_COOKIE_SAME_SITE` | Yes for separate Vercel/Render domains | Set to `none` for cross-site auth cookies |
+| `PORT` | Platform-provided | Render sets this; the server falls back to `8000` locally |
+| `TRUST_PROXY` | Recommended | Set to `1` on Render for client IP handling |
+| `CORS_EXTRA_ORIGINS`, `AUTH_COOKIE_DOMAIN` | No | Additional allowed origins; shared cookie domain only for matching subdomains |
+| `ADMIN_EMAILS` | No | Comma-separated admin accounts |
+| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | No | Enable Google sign-in when both are set |
+| `TURNSTILE_SECRET_KEY` or `TURNSTILE_DISABLED` | One is needed for production form submissions | Use the secret with the Vite site key, or explicitly set `TURNSTILE_DISABLED=true` |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PRO_PLAN_ID` | No | Needed only when Razorpay payments/subscriptions are enabled |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Configure these to enable email; port defaults to `587` |
+| `FORGOT_PASSWORD_ENABLED`, `REQUIRE_EMAIL_VERIFICATION` | No | Email/auth feature flags; default to `true` and `false` respectively |
+| `UPLOADS_DIR`, `UPLOAD_SIGNING_SECRET`, `UPLOAD_SWEEP_GRACE_HOURS`, `UPLOAD_SWEEP_INTERVAL_MS` | No | Upload path/signing and orphan cleanup; see the disk warning below |
+| `DOMAIN_VERIFICATION_DNS_TARGET`, `DOMAIN_VERIFICATION_TXT_PREFIX` | No | Custom-domain verification; TXT prefix defaults to `_formly` |
+| `WEBHOOK_WORKER_INTERVAL_MS`, `WEBHOOK_RETRY_BASE_MS`, `WEBHOOK_RETRY_MAX_MS`, `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_AUTO_DISABLE_FAILURES`, `WEBHOOK_RETENTION_DAYS` | No | Outgoing webhook retry/retention settings |
+| `DATA_RETENTION_INTERVAL_MS`, `AUDIT_LOG_RETENTION_DAYS` | No | Draft and audit cleanup; defaults to daily and 90 days |
+| `SUBSCRIPTION_SYNC_STALE_MS`, `LOGGER_LEVEL` | No | Subscription-sync age and log verbosity |
+
+Frontend Vercel build-time variables:
+
+| Variable | Required? | Purpose |
+|---|---|---|
+| `VITE_API_URL` | Yes | API tRPC URL, including `/trpc` |
+| `VITE_TURNSTILE_SITE_KEY` | Only when `TURNSTILE_SECRET_KEY` is configured | Public Turnstile widget key |
 
 **4. Frontend — Vercel**
 
 | Setting | Value |
 |---|---|
-| Monorepo Root Directory | `apps/web` |
-| Framework Preset | Vite |
-| Build Command | `pnpm install && pnpm build` |
+| Root Directory | `apps/web` |
+| Install Command | `pnpm install --frozen-lockfile` |
+| Build Command | `pnpm --filter web build` |
 | Output Directory | `dist` |
 
-Environment:
+Enable the Vercel setting to include files outside the Root Directory, since
+the app uses workspace packages. Set these Vercel build-time variables:
 
 ```
 VITE_API_URL=https://<api>.onrender.com/trpc
-VITE_TURNSTILE_SITE_KEY=0x4AAAA...
+VITE_TURNSTILE_SITE_KEY=<site key, or empty when Turnstile is disabled>
 ```
 
-**5. Post-deploy integration**
+[`apps/web/vercel.json`](./apps/web/vercel.json) rewrites client-side routes to
+`/index.html`, so direct links and refreshes such as `/dashboard` work.
+
+**5. Database migrations — run once from your machine**
+
+```powershell
+$env:DATABASE_URL = Read-Host 'Paste Neon direct PostgreSQL connection string'
+pnpm --filter @repo/db db:migrate
+```
+
+**6. Post-deploy integration**
 
 | Service | URL |
 |---|---|
-| Razorpay webhook | `https://<api>.onrender.com/api/payments/webhook` (events: payment & subscription) |
+| Razorpay webhook | `https://<api>.onrender.com/api/payments/webhook` (payment and subscription events) |
 | Google OAuth redirect URI | `https://<api>.onrender.com/auth/callback/google` |
-| Turnstile widget | allow the frontend hostname |
+| Turnstile widget | Allow the frontend hostname |
 
-### Option B: All on Render
+### Render's ephemeral filesystem
 
-Same as above, but deploy the frontend as a second Render Web Service:
+Form attachments are written by `POST /upload` to `UPLOADS_DIR` (default
+`./uploads`); profile images are written under `UPLOADS_DIR/avatars`. Render's
+local filesystem is not permanent, so files can disappear across deploys or
+restarts while their database metadata and links remain. Use a Render
+persistent disk mounted at `UPLOADS_DIR`, or move these uploads to object
+storage before relying on them in production.
 
-| Setting | Value |
-|---|---|
-| Root Directory | `apps/web` |
-| Build Command | `pnpm install && pnpm build` |
-| Start Command | `pnpm start --host 0.0.0.0 --port $PORT` |
+### Localhost defaults
 
-`VITE_API_URL` still points at the API service. Everything else is identical.
+The code has local-development fallbacks such as `http://localhost:8000` for
+`VITE_API_URL`, `BASE_URL`, and `BETTER_AUTH_URL`, and `http://localhost:3000`
+for `FRONTEND_URL`. They are appropriate locally but will point deployed
+browsers/server links back at the visitor's own computer if production
+environment variables are missing. Configure the production URLs above.
 
 ## Project Structure
 

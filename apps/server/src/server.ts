@@ -18,11 +18,9 @@ import { analyticsEventsRouter } from "./analytics-events-route";
 
 export const app = express();
 
-// Behind a reverse proxy (Fly/Railway/Vercel/nginx) `req.ip` must reflect the
-// real client or every IP-based rate limit keys off the proxy's own address.
-// Only trust the forwarded header when the deployment actually sits behind one.
+// Trust one reverse-proxy hop when deployed behind Render's proxy.
 if (process.env.TRUST_PROXY) {
-  app.set("trust proxy", process.env.TRUST_PROXY);
+  app.set("trust proxy", 1);
 }
 app.disable("x-powered-by");
 
@@ -35,6 +33,10 @@ const openApiDocument = generateOpenApiDocument(serverRouter, {
 app.use(securityHeaders);
 app.use(enforceTrustedOrigin(env.allowedOrigins));
 app.use(createCorsMiddleware(env.allowedOrigins));
+
+app.get("/health", (_req, res) => {
+  return res.status(200).json({ ok: true });
+});
 
 // Mount before JSON parsing so Better Auth can read the original request stream.
 app.use("/auth", authHandler);
@@ -55,10 +57,6 @@ app.use(
 
 app.get("/", (_req, res) => {
   return res.json({ message: "Formly is up and running..." });
-});
-
-app.get("/health", (_req, res) => {
-  return res.json({ message: "Formly server is healthy", healthy: true });
 });
 
 app.get("/ready", async (_req, res) => {
