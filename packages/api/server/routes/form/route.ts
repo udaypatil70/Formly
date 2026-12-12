@@ -137,6 +137,8 @@ export const formRouter = router({
       z.object({
         forms: z.array(formWithCountsOutput),
         total: z.number(),
+        totalResponses: z.number(),
+        totalViews: z.number(),
         page: z.number(),
         pageSize: z.number(),
       }),
@@ -148,27 +150,40 @@ export const formRouter = router({
         input.includeArchived ? eq(formsTable.archived, true) : eq(formsTable.archived, false),
       ];
 
-      const rows = await db
-        .select({
-          form: formsTable,
-          responseCount: countDistinct(responsesTable.id),
-          viewCount: countDistinct(formViewsTable.id),
-        })
-        .from(formsTable)
-        .where(and(...conditions))
-        .leftJoin(responsesTable, eq(responsesTable.formId, formsTable.id))
-        .leftJoin(formViewsTable, eq(formViewsTable.formId, formsTable.id))
-        .groupBy(formsTable.id)
-        .orderBy(desc(formsTable.createdAt))
-        .limit(pageSize)
-        .offset((page - 1) * pageSize)
-        .execute();
-
-      const [totalRow] = await db
-        .select({ total: count() })
-        .from(formsTable)
-        .where(and(...conditions))
-        .execute();
+      const [rows, [formSummary], [responseSummary], [viewSummary]] = await Promise.all([
+        db
+          .select({
+            form: formsTable,
+            responseCount: countDistinct(responsesTable.id),
+            viewCount: countDistinct(formViewsTable.id),
+          })
+          .from(formsTable)
+          .where(and(...conditions))
+          .leftJoin(responsesTable, eq(responsesTable.formId, formsTable.id))
+          .leftJoin(formViewsTable, eq(formViewsTable.formId, formsTable.id))
+          .groupBy(formsTable.id)
+          .orderBy(desc(formsTable.createdAt))
+          .limit(pageSize)
+          .offset((page - 1) * pageSize)
+          .execute(),
+        db
+          .select({ total: count() })
+          .from(formsTable)
+          .where(and(...conditions))
+          .execute(),
+        db
+          .select({ totalResponses: countDistinct(responsesTable.id) })
+          .from(responsesTable)
+          .innerJoin(formsTable, eq(formsTable.id, responsesTable.formId))
+          .where(and(...conditions))
+          .execute(),
+        db
+          .select({ totalViews: countDistinct(formViewsTable.id) })
+          .from(formViewsTable)
+          .innerJoin(formsTable, eq(formsTable.id, formViewsTable.formId))
+          .where(and(...conditions))
+          .execute(),
+      ]);
 
       return {
         forms: rows.map((row) => ({
@@ -176,7 +191,9 @@ export const formRouter = router({
           responseCount: Number(row.responseCount),
           viewCount: Number(row.viewCount),
         })),
-        total: Number(totalRow?.total ?? 0),
+        total: Number(formSummary?.total ?? 0),
+        totalResponses: Number(responseSummary?.totalResponses ?? 0),
+        totalViews: Number(viewSummary?.totalViews ?? 0),
         page,
         pageSize,
       };
