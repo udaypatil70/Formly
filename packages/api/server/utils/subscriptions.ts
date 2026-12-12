@@ -1,5 +1,5 @@
 import { and, db, eq, isNull } from "@repo/db";
-import { usersTable } from "@repo/db/schema";
+import { planPaymentsTable, usersTable } from "@repo/db/schema";
 
 import { fetchRazorpaySubscription, razorpayConfigured } from "./razorpay";
 
@@ -43,16 +43,47 @@ export async function applyRazorpaySubscriptionEvent(payload: {
       entity?: {
         id?: string;
         status?: string;
+        current_start?: number | null;
+        current_end?: number | null;
         notes?: Record<string, string> | null;
+      };
+    };
+    payment?: {
+      entity?: {
+        id?: string;
+        order_id?: string | null;
+        subscription_id?: string | null;
+        status?: string;
+        amount?: number;
+        currency?: string;
+        created_at?: number;
+      };
+    };
+    refund?: {
+      entity?: {
+        payment_id?: string;
       };
     };
   };
 }): Promise<{ handled: boolean }> {
   const event = payload.event ?? "";
-  if (!event.startsWith("subscription.")) return { handled: false };
+  const payment = payload.payload?.payment?.entity;
+  const subscription = payload.payload?.subscription?.entity;
+  const refundedPaymentId = payload.payload?.refund?.entity?.payment_id;
+  if (event === "refund.processed" && refundedPaymentId) {
+    const [refunded] = await db
+      .update(planPaymentsTable)
+      .set({ status: "refunded" })
+      .where(eq(planPaymentsTable.razorpayPaymentId, refundedPaymentId))
+      .returning({ id: planPaymentsTable.id })
+      .execute();
+    return { handled: Boolean(refunded) };
+  }
 
-  const entity = payload.payload?.subscription?.entity;
-  if (!entity?.id) return { handled: false };
+  const subscriptionId = subscription?.id ?? payment?.subscription_id;
+  if (!event.startsWith("subscription.") && !subscriptionId) return { handled: false };
+
+  if (!subscriptionId) return { handled: false };
 
   // Match the stored subscription id first: it is authoritative and avoids a
   // stale `notes.userId` on an old subscription hijacking another account.
@@ -61,13 +92,14 @@ export async function applyRazorpaySubscriptionEvent(payload: {
       id: usersTable.id,
       planStatus: usersTable.planStatus,
       planExpiresAt: usersTable.planExpiresAt,
+      billingCycle: usersTable.billingCycle,
     })
     .from(usersTable)
-    .where(eq(usersTable.subscriptionId, entity.id))
+    .where(eq(usersTable.subscriptionId, subscriptionId))
     .limit(1)
     .execute();
 
-  if (!user && entity.notes?.userId) {
+  if (!user && subscription?.notes?.userId) {
     // Fallback for the brief window before Checkout stores the new id. Never
     // adopt a subscription for a user who already has a different one.
     [user] = await db
@@ -75,16 +107,61 @@ export async function applyRazorpaySubscriptionEvent(payload: {
         id: usersTable.id,
         planStatus: usersTable.planStatus,
         planExpiresAt: usersTable.planExpiresAt,
+        billingCycle: usersTable.billingCycle,
       })
       .from(usersTable)
-      .where(and(eq(usersTable.id, entity.notes.userId), isNull(usersTable.subscriptionId)))
+      .where(and(eq(usersTable.id, subscription.notes.userId), isNull(usersTable.subscriptionId)))
       .limit(1)
       .execute();
   }
 
   if (!user) return { handled: false };
 
-  const nextPlan = planForSubscriptionStatus(entity.status);
+  if (
+    event === "subscription.charged" &&
+    payment?.id &&
+    payment.status === "captured" &&
+    typeof payment.amount === "number" &&
+    Number.isSafeInteger(payment.amount) &&
+    payment.amount > 0 &&
+    (payment.currency === "INR" || payment.currency === "USD")
+  ) {
+    const paidAt =
+      typeof payment.created_at === "number" && Number.isFinite(payment.created_at)
+        ? new Date(payment.created_at * 1000)
+        : new Date();
+    const secondsToDate = (seconds: number | null | undefined) =>
+      typeof seconds === "number" && Number.isFinite(seconds) ? new Date(seconds * 1000) : null;
+    await db
+      .insert(planPaymentsTable)
+      .values({
+        userId: user.id,
+        planId: "pro",
+        cycle: user.billingCycle ?? "monthly",
+        amount: payment.amount,
+        currency: payment.currency,
+        razorpayOrderId: payment.order_id ?? null,
+        razorpaySubscriptionId: subscriptionId,
+        razorpayPaymentId: payment.id,
+        status: "paid",
+        createdAt: paidAt,
+        paidAt,
+        periodStart: secondsToDate(subscription?.current_start),
+        periodEnd: secondsToDate(subscription?.current_end),
+      })
+      .onConflictDoNothing({ target: planPaymentsTable.razorpayPaymentId })
+      .execute();
+  }
+
+  if ((event === "payment.failed" || event === "payment.refunded") && payment?.id) {
+    await db
+      .update(planPaymentsTable)
+      .set({ status: event === "payment.refunded" ? "refunded" : "failed" })
+      .where(eq(planPaymentsTable.razorpayPaymentId, payment.id))
+      .execute();
+  }
+
+  const nextPlan = planForSubscriptionStatus(subscription?.status);
   const change: {
     subscriptionId?: string;
     subscriptionStatus?: string;
@@ -92,11 +169,11 @@ export async function applyRazorpaySubscriptionEvent(payload: {
     plan?: UserPlan;
     planUpdatedAt?: Date;
   } = {
-    subscriptionId: entity.id,
+    subscriptionId,
     subscriptionSyncedAt: new Date(),
   };
 
-  if (entity.status) change.subscriptionStatus = entity.status;
+  if (subscription?.status) change.subscriptionStatus = subscription.status;
   const oneTimePlanActive =
     user.planStatus === "active" && user.planExpiresAt !== null && user.planExpiresAt > new Date();
   if (nextPlan && !oneTimePlanActive) {

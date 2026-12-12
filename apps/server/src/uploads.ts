@@ -1,25 +1,27 @@
 import { randomUUID, createHash } from "node:crypto";
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  unlinkSync,
-} from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import multer from "multer";
 import express from "express";
+import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { getHTTPStatusCodeFromError } from "@trpc/server/http";
 import { and, count, db, eq, gte, isNull, lt } from "@repo/db";
-import {
-  fieldsTable,
-  formFileUploadsTable,
-  formsTable,
-} from "@repo/db/schema";
+import { fieldsTable, formFileUploadsTable, formsTable, usersTable } from "@repo/db/schema";
+import { createContext, serverRouter } from "@repo/api/server";
 import { verifyUploadSignature, signUploadPath } from "@repo/services/upload-signature";
 import { auth } from "@repo/services/auth";
 import { rateLimit } from "@repo/services/rate-limit";
+import { env } from "./env";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25 MB per file
+const MAX_AVATAR_SIZE = 2 * 1024 * 1024;
+const AVATAR_MIME_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+} as const;
 /** Global ceiling used when a field sets no `maxSize` of its own. */
 const DEFAULT_MAX_SIZE_MB = 25;
 
@@ -72,19 +74,68 @@ const FORBIDDEN_INLINE = new Set([
 const UPLOAD_MAX_PER_FORM_PER_HOUR = 200;
 
 function safeExtension(originalName: string): string {
-  const ext = path.extname(originalName).toLowerCase().replace(/[^a-z0-9.]/g, "");
+  const ext = path
+    .extname(originalName)
+    .toLowerCase()
+    .replace(/[^a-z0-9.]/g, "");
   return ext.slice(0, 12) || ".bin";
 }
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const hashIp = (ip: string) =>
-  createHash("sha256").update(`formly-salt:${ip}`).digest("hex");
+const hashIp = (ip: string) => createHash("sha256").update(`formly-salt:${ip}`).digest("hex");
 
 const upload = multer({
   limits: { fileSize: MAX_FILE_SIZE, files: 1 },
 });
+const avatarUpload = multer({
+  limits: { fileSize: MAX_AVATAR_SIZE, files: 1 },
+});
+
+const parseAvatarUpload: express.RequestHandler = (req, res, next) => {
+  avatarUpload.single("file")(req, res, (error) => {
+    if (!error) return next();
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      return res.status(413).json({ error: "Choose an image smaller than 2 MB" });
+    }
+    return res.status(400).json({ error: "Unable to process the uploaded image" });
+  });
+};
+
+function isAvatarFile(mimeType: string, buffer: Buffer): boolean {
+  if (mimeType === "image/jpeg") {
+    return buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mimeType === "image/png") {
+    return (
+      buffer.length >= 8 &&
+      buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+    );
+  }
+  if (mimeType === "image/webp") {
+    return (
+      buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP"
+    );
+  }
+  return false;
+}
+
+function storedAvatarName(image: string | null, baseUrl: string): string | null {
+  if (!image) return null;
+  try {
+    const url = new URL(image, baseUrl);
+    if (url.origin !== new URL(baseUrl).origin) return null;
+    return (
+      url.pathname.match(
+        /^\/uploads\/avatars\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|png|webp))$/i,
+      )?.[1] ?? null
+    );
+  } catch {
+    return null;
+  }
+}
 
 export function uploadsRouter(uploadsDir: string): express.Router {
   const router = express.Router();
@@ -92,6 +143,63 @@ export function uploadsRouter(uploadsDir: string): express.Router {
   if (!existsSync(uploadsDir)) {
     mkdirSync(uploadsDir, { recursive: true });
   }
+
+  router.post("/api/profile/delete-account", async (req, res) => {
+    const input = z
+      .object({
+        password: z.string().min(1).max(128).optional(),
+        confirmation: z.string().trim().min(1).max(255),
+      })
+      .safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: "Invalid account deletion request" });
+
+    try {
+      const context = await createContext({ req });
+      if (!context.user) return res.status(401).json({ error: "Authentication required" });
+      const rows = await db
+        .select({ storedName: formFileUploadsTable.storedName })
+        .from(formFileUploadsTable)
+        .innerJoin(formsTable, eq(formsTable.id, formFileUploadsTable.formId))
+        .where(eq(formsTable.ownerId, context.user.id))
+        .execute();
+      const fileNames = rows
+        .map((row) => row.storedName)
+        .filter((name) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(name),
+        );
+      const avatar = storedAvatarName(context.user.image ?? null, env.BASE_URL);
+      const caller = serverRouter.createCaller(context);
+      await caller.auth.deleteAccount(input.data);
+
+      const targets = [
+        ...fileNames.map((name) => path.join(uploadsDir, name)),
+        ...(avatar ? [path.join(uploadsDir, "avatars", avatar)] : []),
+      ];
+      try {
+        for (const target of targets) {
+          try {
+            unlinkSync(target);
+          } catch (error) {
+            if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
+              continue;
+            }
+            throw error;
+          }
+        }
+      } catch {
+        return res.status(500).json({
+          error: "Account deleted, but uploaded files could not all be removed",
+          accountDeleted: true,
+        });
+      }
+      return res.status(200).json({ success: true });
+    } catch (error) {
+      if (error instanceof TRPCError) {
+        return res.status(getHTTPStatusCodeFromError(error)).json({ error: error.message });
+      }
+      return res.status(500).json({ error: "Account deletion failed unexpectedly" });
+    }
+  });
 
   /**
    * True when the request carries a session for the form's owner. Used so the
@@ -110,9 +218,130 @@ export function uploadsRouter(uploadsDir: string): express.Router {
     }
   }
 
+  router.get("/uploads/avatars/:storedName", (req, res) => {
+    const storedName = req.params.storedName ?? "";
+    const extension = storedName.match(/\.([a-z]+)$/i)?.[1]?.toLowerCase();
+    const mimeType =
+      extension === "jpg"
+        ? "image/jpeg"
+        : extension === "png"
+          ? "image/png"
+          : extension === "webp"
+            ? "image/webp"
+            : null;
+    if (
+      !mimeType ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|png|webp)$/i.test(
+        storedName,
+      )
+    ) {
+      return res.status(400).json({ error: "Invalid avatar reference" });
+    }
+
+    const fullPath = path.join(uploadsDir, "avatars", storedName);
+    if (!existsSync(fullPath)) return res.status(404).json({ error: "Avatar not found" });
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", mimeType);
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    return createReadStream(fullPath).pipe(res);
+  });
+
+  router.post("/api/profile/avatar", parseAvatarUpload, async (req, res) => {
+    const cookie = req.headers.cookie;
+    const session = await auth.api.getSession({
+      headers: new Headers(cookie ? { cookie } : undefined),
+    });
+    if (!session?.user) return res.status(401).json({ error: "Authentication required" });
+    if (!req.file) return res.status(400).json({ error: "Choose an image to upload" });
+
+    const mimeType = req.file.mimetype.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!(mimeType in AVATAR_MIME_EXTENSIONS) || !isAvatarFile(mimeType, req.file.buffer)) {
+      return res.status(415).json({ error: "Use a valid JPG, PNG, or WebP image" });
+    }
+
+    const limit = await rateLimit(`profile-avatar:${session.user.id}`, {
+      limit: 10,
+      windowMs: 60 * 60_000,
+    });
+    if (limit.limited) {
+      return res.status(429).json({ error: "Too many avatar uploads. Try again later." });
+    }
+
+    const extension = AVATAR_MIME_EXTENSIONS[mimeType];
+    if (!extension) return res.status(415).json({ error: "Use a JPG, PNG, or WebP image" });
+    const fileName = `${randomUUID()}${extension}`;
+    const avatarDirectory = path.join(uploadsDir, "avatars");
+    mkdirSync(avatarDirectory, { recursive: true });
+    const fullPath = path.join(avatarDirectory, fileName);
+    await writeFile(fullPath, req.file.buffer, { flag: "wx" });
+
+    const avatarUrl = new URL(`/uploads/avatars/${fileName}`, env.BASE_URL).toString();
+    let updated: { image: string | null } | undefined;
+    try {
+      [updated] = await db
+        .update(usersTable)
+        .set({ image: avatarUrl })
+        .where(eq(usersTable.id, session.user.id))
+        .returning({ image: usersTable.image })
+        .execute();
+    } catch (error) {
+      unlinkSync(fullPath);
+      throw error;
+    }
+    if (!updated) {
+      unlinkSync(fullPath);
+      return res.status(404).json({ error: "User not found" });
+    }
+
+    const oldFile = storedAvatarName(session.user.image ?? null, env.BASE_URL);
+    if (oldFile && oldFile !== fileName) {
+      try {
+        unlinkSync(path.join(avatarDirectory, oldFile));
+      } catch {
+        return res.status(500).json({ error: "Avatar saved, but old photo cleanup failed" });
+      }
+    }
+
+    return res.status(200).json({ avatarUrl: updated.image });
+  });
+
+  router.delete("/api/profile/avatar", async (req, res) => {
+    const cookie = req.headers.cookie;
+    const session = await auth.api.getSession({
+      headers: new Headers(cookie ? { cookie } : undefined),
+    });
+    if (!session?.user) return res.status(401).json({ error: "Authentication required" });
+    const limit = await rateLimit(`profile-avatar:${session.user.id}`, {
+      limit: 10,
+      windowMs: 60 * 60_000,
+    });
+    if (limit.limited) {
+      return res.status(429).json({ error: "Too many avatar changes. Try again later." });
+    }
+
+    const oldFile = storedAvatarName(session.user.image ?? null, env.BASE_URL);
+    const [updated] = await db
+      .update(usersTable)
+      .set({ image: null })
+      .where(eq(usersTable.id, session.user.id))
+      .returning({ id: usersTable.id })
+      .execute();
+    if (!updated) return res.status(404).json({ error: "User not found" });
+    if (oldFile) {
+      try {
+        unlinkSync(path.join(uploadsDir, "avatars", oldFile));
+      } catch {
+        return res.status(500).json({ error: "Photo removed, but old file cleanup failed" });
+      }
+    }
+    return res.status(200).json({ success: true });
+  });
+
   router.get("/uploads/:storedName", async (req, res) => {
     const storedName = req.params.storedName ?? "";
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(storedName)) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(storedName)
+    ) {
       return res.status(400).json({ error: "Invalid file reference" });
     }
 
@@ -338,16 +567,22 @@ export function uploadsRouter(uploadsDir: string): express.Router {
   });
 
   // Multer errors (size limit, unexpected field) → clean JSON.
-  router.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (error instanceof multer.MulterError) {
-      const message =
-        error.code === "LIMIT_FILE_SIZE"
-          ? `File exceeds the ${MAX_FILE_SIZE / 1024 / 1024} MB limit`
-          : "Upload failed";
-      return res.status(400).json({ error: message });
-    }
-    return next(error);
-  });
+  router.use(
+    (error: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (error instanceof multer.MulterError) {
+        const maxFileSizeMb =
+          req.path === "/api/profile/avatar"
+            ? MAX_AVATAR_SIZE / 1024 / 1024
+            : MAX_FILE_SIZE / 1024 / 1024;
+        const message =
+          error.code === "LIMIT_FILE_SIZE"
+            ? `File exceeds the ${maxFileSizeMb} MB limit`
+            : "Upload failed";
+        return res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: message });
+      }
+      return next(error);
+    },
+  );
 
   return router;
 }
@@ -370,10 +605,7 @@ export async function findOrphanUploads(olderThan: Date) {
     .select({ id: formFileUploadsTable.id, storedName: formFileUploadsTable.storedName })
     .from(formFileUploadsTable)
     .where(
-      and(
-        isNull(formFileUploadsTable.responseId),
-        lt(formFileUploadsTable.createdAt, olderThan),
-      ),
+      and(isNull(formFileUploadsTable.responseId), lt(formFileUploadsTable.createdAt, olderThan)),
     )
     .limit(500)
     .execute();

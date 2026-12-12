@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { db, eq, and, desc, count, gte, lte, ilike, or, sql, type SQL } from "@repo/db";
-import { fieldsTable, formsTable, formPaymentsTable, planPaymentsTable } from "@repo/db/schema";
+import { db, eq, and, desc, count, gte, lte, ilike, or, ne, sql, type SQL } from "@repo/db";
+import {
+  fieldsTable,
+  formsTable,
+  formPaymentsTable,
+  planPaymentsTable,
+  usersTable,
+  type SelectForm,
+} from "@repo/db/schema";
 import { TRPCError } from "@trpc/server";
 import { toMinorUnits } from "@repo/validators";
 
@@ -19,7 +26,7 @@ import { getFieldsForForm } from "../../utils/form";
 import { verifyTurnstileToken } from "../../utils/turnstile";
 import { emitPaymentTransitions } from "../../utils/webhooks";
 import { assertFormOwner } from "../form/route";
-import type { SelectForm } from "@repo/db/schema";
+import { createPlanOrderForUser, PlanPaymentError } from "../../utils/plan-payments";
 
 const TAGS = ["Payments"];
 
@@ -95,6 +102,39 @@ const refundOutput = z.object({
   refundedAmountPaise: z.number(),
   refundId: z.string().nullable(),
 });
+
+const billingHistoryInput = z.object({
+  page: z.number().int().positive().default(1),
+  pageSize: z.number().int().min(1).max(50).default(10),
+});
+
+const billingPaymentOutput = z.object({
+  id: z.string().uuid(),
+  plan: z.enum(["pro", "enterprise"]),
+  cycle: z.enum(["monthly", "yearly"]),
+  amount: z.number().int(),
+  currency: z.enum(["INR", "USD"]),
+  status: z.enum(["pending", "paid", "failed", "refunded"]),
+  orderId: z.string().nullable(),
+  paymentId: z.string().nullable(),
+  createdAt: z.string(),
+  paidAt: z.string().nullable(),
+  periodStart: z.string().nullable(),
+  periodEnd: z.string().nullable(),
+});
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character] ?? character;
+  });
+}
 
 /** Hash an IP for storage/privacy (mirrors the public router). */
 function hashIp(ip: string): string {
@@ -256,7 +296,7 @@ export const paymentRouter = router({
           cycle: z.enum(["monthly", "yearly"]),
           amount: z.number().int(),
           currency: z.enum(["INR", "USD"]),
-          status: z.enum(["created", "paid", "failed"]),
+          status: z.enum(["created", "paid", "failed", "refunded"]),
           createdAt: z.string(),
           paidAt: z.string().nullable(),
         }),
@@ -270,7 +310,7 @@ export const paymentRouter = router({
       const rows = await db
         .select()
         .from(planPaymentsTable)
-        .where(eq(planPaymentsTable.userId, ctx.user.id))
+        .where(and(eq(planPaymentsTable.userId, ctx.user.id), ne(planPaymentsTable.planId, "free")))
         .orderBy(desc(planPaymentsTable.createdAt))
         .limit(50)
         .execute();
@@ -290,6 +330,210 @@ export const paymentRouter = router({
               },
             ],
       );
+    }),
+
+  billingPayments: protectedProcedure
+    .meta({
+      openapi: { method: "GET", path: "/billing/payments", tags: TAGS },
+    })
+    .input(billingHistoryInput)
+    .output(
+      z.object({
+        payments: z.array(billingPaymentOutput),
+        total: z.number().int(),
+        page: z.number().int(),
+        pageSize: z.number().int(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      await enforceRateLimit(rateLimitKey("billing-payments", ctx.user.id), {
+        limit: 30,
+        windowMs: 60_000,
+      });
+      const offset = (input.page - 1) * input.pageSize;
+      const [rows, countRows] = await Promise.all([
+        db
+          .select()
+          .from(planPaymentsTable)
+          .where(
+            and(eq(planPaymentsTable.userId, ctx.user.id), ne(planPaymentsTable.planId, "free")),
+          )
+          .orderBy(desc(planPaymentsTable.createdAt))
+          .limit(input.pageSize)
+          .offset(offset)
+          .execute(),
+        db
+          .select({ total: count() })
+          .from(planPaymentsTable)
+          .where(
+            and(eq(planPaymentsTable.userId, ctx.user.id), ne(planPaymentsTable.planId, "free")),
+          )
+          .execute(),
+      ]);
+
+      return {
+        payments: rows.flatMap((row) =>
+          row.planId === "free"
+            ? []
+            : [
+                {
+                  id: row.id,
+                  plan: row.planId,
+                  cycle: row.cycle,
+                  amount: row.amount,
+                  currency: row.currency,
+                  status: row.status === "created" ? "pending" : row.status,
+                  orderId: row.razorpayOrderId,
+                  paymentId: row.razorpayPaymentId,
+                  createdAt: row.createdAt.toISOString(),
+                  paidAt: row.paidAt?.toISOString() ?? null,
+                  periodStart: row.periodStart?.toISOString() ?? null,
+                  periodEnd: row.periodEnd?.toISOString() ?? null,
+                },
+              ],
+        ),
+        total: Number(countRows[0]?.total ?? 0),
+        page: input.page,
+        pageSize: input.pageSize,
+      };
+    }),
+
+  billingInvoice: protectedProcedure
+    .meta({
+      openapi: {
+        method: "GET",
+        path: "/billing/payments/{id}/invoice",
+        tags: TAGS,
+      },
+    })
+    .input(z.object({ id: z.string().uuid() }))
+    .output(z.object({ html: z.string(), filename: z.string() }))
+    .query(async ({ ctx, input }) => {
+      await enforceRateLimit(rateLimitKey("billing-invoice", ctx.user.id), {
+        limit: 20,
+        windowMs: 60_000,
+      });
+      const [payment] = await db
+        .select({
+          payment: planPaymentsTable,
+          name: usersTable.name,
+          email: usersTable.email,
+        })
+        .from(planPaymentsTable)
+        .innerJoin(usersTable, eq(usersTable.id, planPaymentsTable.userId))
+        .where(and(eq(planPaymentsTable.id, input.id), eq(planPaymentsTable.userId, ctx.user.id)))
+        .limit(1)
+        .execute();
+      if (!payment) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
+      if (payment.payment.status !== "paid") {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "Invoices are available only for paid purchases.",
+        });
+      }
+
+      const row = payment.payment;
+      const amount = new Intl.NumberFormat("en", {
+        style: "currency",
+        currency: row.currency,
+      }).format(row.amount / 100);
+      const details: Array<[string, string]> = [
+        ["Plan", row.planId === "pro" ? "Pro" : "Enterprise"],
+        ["Billing interval", row.cycle],
+        ["Payment ID", row.razorpayPaymentId ?? "Unavailable"],
+        ["Paid on", row.paidAt?.toISOString() ?? "Unavailable"],
+        [
+          "Plan period",
+          `${row.periodStart?.toISOString() ?? "—"} to ${row.periodEnd?.toISOString() ?? "—"}`,
+        ],
+      ];
+      const detailRows = details
+        .map(
+          ([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`,
+        )
+        .join("");
+      const filename = `formly-invoice-${row.id}.html`;
+      const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Formly invoice</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:48px auto;padding:0 24px;color:#171717}h1{margin-bottom:4px}table{width:100%;border-collapse:collapse;margin:28px 0}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}th{width:35%;color:#555}.amount{font-size:1.5rem;font-weight:700}.print{padding:9px 14px}@media print{.print{display:none}body{margin:0}}</style><h1>Formly</h1><p>Payment invoice</p><p><strong>${escapeHtml(payment.name)}</strong><br>${escapeHtml(payment.email)}</p><table>${detailRows}</table><p class="amount">${escapeHtml(amount)}</p><button class="print" onclick="window.print()">Print / save as PDF</button></html>`;
+      return { html, filename };
+    }),
+
+  retryBillingPayment: protectedProcedure
+    .meta({
+      openapi: {
+        method: "POST",
+        path: "/billing/payments/{id}/retry",
+        tags: TAGS,
+      },
+    })
+    .input(z.object({ id: z.string().uuid() }))
+    .output(
+      z.object({
+        orderId: z.string(),
+        amount: z.number().int().positive(),
+        currency: z.enum(["INR", "USD"]),
+        keyId: z.string(),
+        name: z.string(),
+        email: z.string(),
+        plan: z.enum(["pro", "enterprise"]),
+        cycle: z.enum(["monthly", "yearly"]),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      await enforceRateLimit(
+        rateLimitKey("billing-retry", `${ctx.user.id}:${input.id}`),
+        { limit: 3, windowMs: 60 * 60_000 },
+        "Too many retries for this order. Try again later.",
+      );
+      const [payment] = await db
+        .select()
+        .from(planPaymentsTable)
+        .where(and(eq(planPaymentsTable.id, input.id), eq(planPaymentsTable.userId, ctx.user.id)))
+        .limit(1)
+        .execute();
+      if (!payment) throw new TRPCError({ code: "NOT_FOUND", message: "Payment not found" });
+      if (payment.planId === "free") {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "This record is not a plan payment." });
+      }
+      if (payment.status !== "created") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only pending payments can be retried.",
+        });
+      }
+      if (!payment.razorpayOrderId || payment.razorpaySubscriptionId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This payment cannot be retried as a one-time checkout.",
+        });
+      }
+      if (payment.createdAt.getTime() < Date.now() - 24 * 60 * 60_000) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This checkout has expired. Start a new purchase from the pricing page.",
+        });
+      }
+
+      try {
+        return await createPlanOrderForUser({
+          userId: ctx.user.id,
+          plan: payment.planId,
+          cycle: payment.cycle,
+          headers: ctx.headers,
+        });
+      } catch (error) {
+        if (!(error instanceof PlanPaymentError)) throw error;
+        throw new TRPCError({
+          code:
+            error.statusCode === 429
+              ? "TOO_MANY_REQUESTS"
+              : error.statusCode === 409
+                ? "CONFLICT"
+                : error.statusCode === 503
+                  ? "SERVICE_UNAVAILABLE"
+                  : "BAD_REQUEST",
+          message: error.message,
+        });
+      }
     }),
 
   /**

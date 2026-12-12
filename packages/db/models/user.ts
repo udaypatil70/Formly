@@ -1,4 +1,13 @@
-import { pgTable, pgEnum, uuid, varchar, timestamp, boolean, text } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  pgEnum,
+  uuid,
+  varchar,
+  timestamp,
+  boolean,
+  jsonb,
+  text,
+} from "drizzle-orm/pg-core";
 
 export const userPlanEnum = pgEnum("user_plan", ["free", "pro", "enterprise"]);
 
@@ -7,6 +16,18 @@ export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
 export const billingCurrencyEnum = pgEnum("billing_currency", ["INR", "USD"]);
 export const billingCycleEnum = pgEnum("billing_cycle", ["monthly", "yearly"]);
 export const planStatusEnum = pgEnum("plan_status", ["active", "expired"]);
+
+export type NotificationPreferences = {
+  newResponse: boolean;
+  weeklySummary: boolean;
+  productUpdates: boolean;
+};
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  newResponse: true,
+  weeklySummary: true,
+  productUpdates: false,
+};
 
 export const usersTable = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -37,6 +58,12 @@ export const usersTable = pgTable("users", {
 
   company: varchar("company", { length: 120 }),
   jobTitle: varchar("job_title", { length: 120 }),
+  timezone: varchar("timezone", { length: 64 }).default("UTC").notNull(),
+  language: varchar("language", { length: 16 }).default("en").notNull(),
+  notificationPreferences: jsonb("notification_preferences")
+    .$type<NotificationPreferences>()
+    .default(DEFAULT_NOTIFICATION_PREFERENCES)
+    .notNull(),
 
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").$onUpdate(() => new Date()),
