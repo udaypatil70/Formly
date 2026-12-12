@@ -69,6 +69,15 @@ const PLAN_DESCRIPTION: Record<string, string> = {
   enterprise: "Your Enterprise plan is active with organization-wide features and support.",
 };
 
+const ABANDONED_PAYMENT_AFTER_MS = 24 * 60 * 60 * 1000;
+
+function isAbandonedPayment(payment: { status: string; createdAt: string }): boolean {
+  return (
+    payment.status === "pending" &&
+    Date.now() - new Date(payment.createdAt).getTime() >= ABANDONED_PAYMENT_AFTER_MS
+  );
+}
+
 const SETTINGS_TABS = [
   { id: "profile", label: "Profile" },
   { id: "billing", label: "Billing" },
@@ -112,6 +121,7 @@ export function ProfilePage() {
   const location = useLocation();
   const utils = trpc.useUtils();
   const [billingPage, setBillingPage] = useState(1);
+  const [showUnpaidOrders, setShowUnpaidOrders] = useState(false);
   const session = trpc.auth.getSession.useQuery();
   const config = trpc.auth.getConfig.useQuery();
   const subscription = trpc.subscription.getMySubscription.useQuery();
@@ -230,6 +240,9 @@ export function ProfilePage() {
     ["active", "authenticated"].includes(subscription.data?.subscriptionStatus ?? "");
   const latestPaidPlanPayment = billingPayments.data?.payments.find(
     (payment) => payment.status === "paid" && payment.plan === plan,
+  );
+  const visibleBillingPayments = (billingPayments.data?.payments ?? []).filter(
+    (payment) => showUnpaidOrders || !isAbandonedPayment(payment),
   );
 
   const handleCancel = async () => {
@@ -1060,95 +1073,117 @@ export function ProfilePage() {
                   </p>
                 ) : billingPayments.data?.payments.length ? (
                   <>
-                    <div className="space-y-3">
-                      {billingPayments.data.payments
-                        .filter(
-                          (payment) =>
-                            payment.status !== "pending" ||
-                            Date.now() - new Date(payment.createdAt).getTime() <
-                              24 * 60 * 60 * 1000,
-                        )
-                        .map((payment) => (
-                          <div
-                            key={payment.id}
-                            className="flex flex-col gap-3 rounded-lg border px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium">
-                                {PLAN_LABEL[payment.plan]} · {payment.cycle} ·{" "}
-                                {formatPrice(payment.amount, payment.currency)}
-                              </p>
-                              <p className="text-muted-foreground text-xs">
-                                {new Date(payment.paidAt ?? payment.createdAt).toLocaleString()}
-                              </p>
-                              {payment.paymentId ? (
-                                <p className="text-muted-foreground mt-1 flex items-center gap-1 font-mono text-[11px]">
-                                  <span className="truncate">Payment ID: {payment.paymentId}</span>
+                    <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+                      <div>
+                        <Label htmlFor="show-unpaid-orders">Show unpaid orders</Label>
+                        <p className="text-muted-foreground text-xs">
+                          Includes checkout orders older than 24 hours.
+                        </p>
+                      </div>
+                      <Switch
+                        id="show-unpaid-orders"
+                        checked={showUnpaidOrders}
+                        onCheckedChange={setShowUnpaidOrders}
+                      />
+                    </div>
+                    {visibleBillingPayments.length ? (
+                      <div className="space-y-3">
+                        {visibleBillingPayments.map((payment) => {
+                          const abandoned = isAbandonedPayment(payment);
+                          return (
+                            <div
+                              key={payment.id}
+                              className="flex flex-col gap-3 rounded-lg border px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-medium">
+                                  {PLAN_LABEL[payment.plan]} · {payment.cycle} ·{" "}
+                                  {formatPrice(payment.amount, payment.currency)}
+                                </p>
+                                <p className="text-muted-foreground text-xs">
+                                  {new Date(payment.paidAt ?? payment.createdAt).toLocaleString()}
+                                </p>
+                                {payment.paymentId ? (
+                                  <p className="text-muted-foreground mt-1 flex items-center gap-1 font-mono text-[11px]">
+                                    <span className="truncate">
+                                      Payment ID: {payment.paymentId}
+                                    </span>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon"
+                                      className="size-7 shrink-0"
+                                      aria-label="Copy payment ID"
+                                      onClick={() => {
+                                        void navigator.clipboard
+                                          .writeText(payment.paymentId ?? "")
+                                          .then(() => toast.success("Payment ID copied"))
+                                          .catch(() => toast.error("Couldn't copy payment ID"));
+                                      }}
+                                    >
+                                      <CopyIcon />
+                                    </Button>
+                                  </p>
+                                ) : null}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    payment.status === "paid"
+                                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                      : abandoned
+                                        ? "border-muted-foreground/30 text-muted-foreground"
+                                        : payment.status === "pending"
+                                          ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                                          : payment.status === "refunded"
+                                            ? "border-muted-foreground/30"
+                                            : "border-destructive/30 bg-destructive/10 text-destructive"
+                                  }
+                                >
+                                  {abandoned
+                                    ? "Abandoned"
+                                    : payment.status === "pending"
+                                      ? "Pending"
+                                      : payment.status === "paid"
+                                        ? "Paid"
+                                        : payment.status === "refunded"
+                                          ? "Refunded"
+                                          : "Failed"}
+                                </Badge>
+                                {payment.status === "paid" ? (
                                   <Button
                                     type="button"
-                                    variant="ghost"
-                                    size="icon"
-                                    className="size-7 shrink-0"
-                                    aria-label="Copy payment ID"
-                                    onClick={() => {
-                                      void navigator.clipboard
-                                        .writeText(payment.paymentId ?? "")
-                                        .then(() => toast.success("Payment ID copied"))
-                                        .catch(() => toast.error("Couldn't copy payment ID"));
-                                    }}
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void handleDownloadInvoice(payment.id)}
                                   >
-                                    <CopyIcon />
+                                    <DownloadIcon />
+                                    Invoice
                                   </Button>
-                                </p>
-                              ) : null}
+                                ) : null}
+                                {payment.status === "pending" && !abandoned ? (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={retryBillingPayment.isPending}
+                                    onClick={() => void handleRetryPayment(payment.id)}
+                                  >
+                                    Retry payment
+                                  </Button>
+                                ) : null}
+                              </div>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Badge
-                                variant="outline"
-                                className={
-                                  payment.status === "paid"
-                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                    : payment.status === "pending"
-                                      ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200"
-                                      : payment.status === "refunded"
-                                        ? "border-muted-foreground/30"
-                                        : "border-destructive/30 bg-destructive/10 text-destructive"
-                                }
-                              >
-                                {payment.status === "pending"
-                                  ? "Pending"
-                                  : payment.status === "paid"
-                                    ? "Paid"
-                                    : payment.status === "refunded"
-                                      ? "Refunded"
-                                      : "Failed"}
-                              </Badge>
-                              {payment.status === "paid" ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={() => void handleDownloadInvoice(payment.id)}
-                                >
-                                  <DownloadIcon />
-                                  Invoice
-                                </Button>
-                              ) : null}
-                              {payment.status === "pending" ? (
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={retryBillingPayment.isPending}
-                                  onClick={() => void handleRetryPayment(payment.id)}
-                                >
-                                  Retry payment
-                                </Button>
-                              ) : null}
-                            </div>
-                          </div>
-                        ))}
-                    </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="text-muted-foreground text-sm">
+                        No visible payments on this page. Unpaid orders older than 24 hours are
+                        hidden.
+                      </p>
+                    )}
                     <div className="mt-4 flex items-center justify-between gap-3">
                       <p className="text-muted-foreground text-xs">
                         Page {billingPage} of{" "}
@@ -1156,7 +1191,10 @@ export function ProfilePage() {
                           1,
                           Math.ceil(billingPayments.data.total / billingPayments.data.pageSize),
                         )}
-                        . Unpaid orders older than 24 hours are hidden.
+                        .{" "}
+                        {showUnpaidOrders
+                          ? "Showing all orders, including unpaid ones."
+                          : "Unpaid orders older than 24 hours are hidden."}
                       </p>
                       <div className="flex gap-2">
                         <Button

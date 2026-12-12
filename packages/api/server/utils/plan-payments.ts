@@ -173,6 +173,17 @@ export async function verifyPlanOrderForUser(input: {
   paymentId: string;
   signature: string;
 }) {
+  const limited = await rateLimit(`plan-verify:${input.userId}`, {
+    limit: 10,
+    windowMs: 60_000,
+  });
+  if (limited.limited) {
+    throw new PlanPaymentError(
+      "Too many payment verification attempts. Please wait a moment and try again.",
+      429,
+    );
+  }
+
   const [row] = await db
     .select()
     .from(planPaymentsTable)
