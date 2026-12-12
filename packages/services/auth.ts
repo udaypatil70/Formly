@@ -124,6 +124,9 @@ const authGuard = createAuthMiddleware(async (ctx) => {
   }
 });
 
+const secureCookies =
+  env.BETTER_AUTH_URL.startsWith("https://") || env.AUTH_COOKIE_SAME_SITE === "none";
+
 const authConfig = {
   database: drizzleAdapter(db, {
     provider: "pg",
@@ -138,11 +141,7 @@ const authConfig = {
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
   basePath: "/auth",
-  // FRONTEND_URL may hold a comma-separated list of allowed origins
-  // (e.g. "https://app.vercel.app,https://app-git-main.vercel.app").
-  trustedOrigins: env.FRONTEND_URL.split(",")
-    .map((value) => value.trim())
-    .filter(Boolean),
+  trustedOrigins: env.allowedOrigins,
   emailAndPassword: {
     enabled: true,
     // Bound the password length so a huge value cannot be used to stall
@@ -269,9 +268,13 @@ const authConfig = {
     updateAge: 60 * 60 * 24, // 1 day
   },
   advanced: {
-    // Secure cookies follow the public origin: forced on for https deployments,
-    // off for plain-http localhost so local development still works.
-    useSecureCookies: env.BETTER_AUTH_URL.startsWith("https://"),
+    useSecureCookies: secureCookies,
+    ...(env.AUTH_COOKIE_DOMAIN
+      ? { crossSubDomainCookies: { enabled: true, domain: env.AUTH_COOKIE_DOMAIN } }
+      : {}),
+    defaultCookieAttributes: {
+      sameSite: env.AUTH_COOKIE_SAME_SITE,
+    },
     database: {
       // use real uuid v4 ids so they fit our `uuid` columns cleanly
       generateId: () => randomUUID(),

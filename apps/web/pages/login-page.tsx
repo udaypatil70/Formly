@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 
 import { getAuthEndpoints } from "~/lib/api-origin";
+import { authClient } from "~/lib/auth-client";
 import { trpc } from "~/trpc/client";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
@@ -85,11 +86,22 @@ export function LoginPage() {
     setError("");
   };
 
-  const handleGoogleSignIn = () => {
+  const handleGoogleSignIn = async () => {
     setGoogleLoading(true);
-    const callbackURL = new URL("/login", window.location.origin);
-    if (returnTo) callbackURL.searchParams.set("returnTo", returnTo);
-    window.location.href = getAuthEndpoints().social("google", callbackURL.toString());
+    setError("");
+    try {
+      const { error } = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: new URL("/dashboard", window.location.origin).toString(),
+      });
+      if (error) {
+        setError(error.message ?? "Couldn't start Google sign-in. Please try again.");
+        setGoogleLoading(false);
+      }
+    } catch {
+      setError("Couldn't reach the API server. Is it running?");
+      setGoogleLoading(false);
+    }
   };
 
   const handleSsoSignIn = async () => {

@@ -13,6 +13,7 @@ import { createContext, serverRouter } from "@repo/api/server";
 import { verifyUploadSignature, signUploadPath } from "@repo/services/upload-signature";
 import { auth } from "@repo/services/auth";
 import { rateLimit } from "@repo/services/rate-limit";
+import { verifyTurnstileToken } from "@repo/services/turnstile";
 import { env } from "./env";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25 MB per file
@@ -437,6 +438,15 @@ export function uploadsRouter(uploadsDir: string): express.Router {
       // would otherwise surface as a 500 for a plainly bad request.
       if (!UUID_RE.test(formId) || !UUID_RE.test(fieldId)) {
         return res.status(400).json({ error: "formId and fieldId are required" });
+      }
+
+      if (env.TURNSTILE_SECRET_KEY) {
+        const turnstileToken =
+          typeof req.body?.turnstileToken === "string" ? req.body.turnstileToken : undefined;
+        const turnstileOk = await verifyTurnstileToken(turnstileToken, ip);
+        if (!turnstileOk) {
+          return res.status(400).json({ error: "Bot verification failed. Please retry." });
+        }
       }
 
       // Uploads are anonymous by design, so the form must actually be accepting
