@@ -1,373 +1,410 @@
 # Formly
 
-**Build beautiful forms in minutes. Collect answers. Analyze responses. Repeat.**
+**Build forms, publish them anywhere, and understand every response.**
 
-Formly is a production-ready, full-featured form builder platform. It pairs a drag-and-drop form builder with a server-side form rendering engine, payments, subscription billing, real-time analytics, embeddable forms, templates, and an admin panel — packaged as a pnpm + Turborepo monorepo.
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Express](https://img.shields.io/badge/Express-5-000000?logo=express&logoColor=white)](https://expressjs.com/)
+[![tRPC](https://img.shields.io/badge/tRPC-11-2596BE)](https://trpc.io/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-0.45-C5F74F?logo=drizzle&logoColor=black)](https://orm.drizzle.team/)
+[![better-auth](https://img.shields.io/badge/better--auth-1.7-111111)](https://www.better-auth.com/)
+[![Razorpay](https://img.shields.io/badge/Razorpay-Checkout-0C2451)](https://razorpay.com/)
+[![Turborepo](https://img.shields.io/badge/Turborepo-2-EF4444?logo=turborepo&logoColor=white)](https://turborepo.com/)
+[![pnpm](https://img.shields.io/badge/pnpm-9-F69220?logo=pnpm&logoColor=white)](https://pnpm.io/)
 
 ---
 
-## Table of Contents
+## Live Demo & Screenshots
 
-- [Overview](#overview)
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Architecture](#architecture)
-- [Getting Started](#getting-started)
-- [Configuration Reference](#configuration-reference)
-- [Available Scripts](#available-scripts)
-- [Webhooks](#webhooks)
-- [Deployment](#deployment)
-  - [Option A: Render + Vercel (recommended)](#option-a-render--vercel-recommended)
-  - [Option B: All on Render](#option-b-all-on-render)
-- [Project Structure](#project-structure)
-- [License](#license)
+**Live demo:** _TODO: add the deployed URL here._
+
+| Landing page | Form builder |
+| --- | --- |
+| _TODO: add `docs/screenshots/landing-page.png`_ | _TODO: add `docs/screenshots/form-builder.png`_ |
+| **Dashboard** | **Explore page** |
+| _TODO: add `docs/screenshots/dashboard.png`_ | _TODO: add `docs/screenshots/explore.png`_ |
 
 ---
 
 ## Overview
 
-Formly lets anyone build, publish, and manage forms with advanced features typically reserved for paid SaaS products:
+Formly is a full-stack form builder SaaS packaged as a pnpm + Turborepo monorepo. A React single-page app talks to a typed tRPC and OpenAPI API backed by PostgreSQL and Drizzle ORM. Users design forms in a drag-and-drop builder, publish them as links, embeds, or custom domains, collect responses and Razorpay payments, analyze results in real time, and manage plans, templates, webhooks, and account security. It targets individuals and teams that need surveys, registrations, feedback, and payment-enabled forms without relying on an external form service.
 
-- A visual **form builder** with 15+ field types and conditional logic
-- **Payment collection** through Razorpay, including recurring **Pro subscriptions**
-- **Real-time response analytics** and an exportable ledger
-- **Embedding** via link, QR code, iframe, or a standalone `<script>` embed
-- **Webhook delivery** and **email notifications**
-- **Custom domains**, dark mode, templates, and a role-gated admin panel
+---
 
-Everything runs through the same codebase — no external form services required.
+## Key Features
 
-## Features
+- **Form builder:** drag-and-drop editing with `@dnd-kit`, debounced autosave, live preview, field inspector with validation rules, and version history snapshots that can be restored.
+- **17 field types:** short text, long text, email, number, single select, multi select, checkbox, radio, rating, scale, date, time, phone, URL, file upload, Razorpay payment, and page break.
+- **Layout and logic:** all-on-one-page, one-question-at-a-time, or page-per-section modes; optional start and end screens; conditional show-if rules, page jumps, and jump-to-submit actions.
+- **Design and themes:** theme picker and custom theme editor, 60 seeded built-in themes across 8 categories, plus create/update/delete for user-owned themes.
+- **Sharing and publishing:** publish/unpublish, clone, archive/restore; public link at `/form/:slug` (alias `/f/:slug`); QR code PNG download; iframe and `/embed.js` script embeds; public (listed on Explore) or unlisted visibility; custom domains with DNS TXT/CNAME verification.
+- **Public form experience:** password gate, open/close schedule, response target and hard limit, multiple-response switch, enable/disable response editing via edit link, save-and-continue-later drafts bound to the browser (90-day retention), email confirmation, Turnstile and honeypot bot protection, file uploads, and payment checkout.
+- **Responses:** paginated ledger with answer search, response detail view, star/notes/tags, editing of mutable answers, deletion, CSV export, and uploaded-file listings.
+- **Analytics:** views, responses, completion rate, average completion time, daily trends, device/browser breakdowns, per-field breakdowns, and drop-off funnel; charts use Recharts and update over Server-Sent Events with polling fallback.
+- **Webhooks and email:** per-form webhooks for `response.created`, `response.updated`, `payment.paid`, `payment.refunded`, `form.published`, `form.unpublished`, `draft.saved`, and a wildcard; timestamped HMAC-SHA256 signatures, retries with exponential backoff, dead-lettering, auto-disable after failures, delivery log with redeliver/resign, secret rotation, and test/preview tools. SMTP powers owner notifications, respondent confirmations, email verification, and password reset.
+- **Payments and plans:** Razorpay Checkout for payment fields and plan purchases with server-side signature verification and idempotent webhook reconciliation; full or partial refunds from the per-form payments page; Pro subscriptions via a Razorpay plan ID; Free/Pro/Enterprise catalogue priced in INR or USD, monthly or yearly (20% yearly discount shown in UI); billing history, HTML invoices, pending-payment retry, cancellation, plan expiry, and server-enforced plan entitlements and usage limits.
+- **Templates and Explore:** 25 seeded templates across 9 categories with search, category filter, preview, and one-click "use template"; Explore gallery of published public forms with search, theme filters, pagination, and admin-curated featured forms.
+- **Dashboard:** forms table with counts, search, status filter, sorting, archived toggle, bulk archive/restore/delete, and per-form actions for builder, share, responses, analytics, payments, publish/unpublish, clone, archive/restore, and delete.
+- **Account and profile:** profile details, avatar upload (JPG/PNG/WebP, max 2 MB), notification preferences, email verification, billing tab, password/security settings, active-session management, JSON data export, account deletion, and Enterprise SAML SSO setup with the recent audit log.
+- **Auth and security:** better-auth email/password with optional Google OAuth and SAML SSO, cookie sessions, allowed-origin enforcement, CORS, security headers, database-backed rate limiting, Turnstile, signed upload URLs, and upload/data-retention sweepers.
+- **Admin panel:** platform stats; user management (role, plan, verify, suspend, password reset, delete); form management (feature/unfeature for Explore, unpublish, delete, Explore view); and template CRUD.
+- **Developer platform:** typed tRPC API, OpenAPI REST endpoints generated from tRPC metadata at `/api`, interactive Scalar reference at `/docs`, an in-app docs page, shared Zod validators, and Drizzle migrations/seeds.
 
-| Area | Details |
-|---|---|
-| **Form builder** | Drag-and-drop layout (dnd-kit), 15+ field types, page modes (single-page / one-question-at-a-time / page breaks), start & end screens, section jumps, conditional logic groups |
-| **Payments** | Razorpay payment field with server-side order creation, signed checkout, signature verification, and webhook reconciliation |
-| **Subscriptions** | Recurring Razorpay Pro plans — profile-page upgrade flow, cancellation, plan status badges, admin visibility |
-| **Responses** | Real-time response ledger with analytics views and export |
-| **Automation** | Per-form webhooks (signed with HMAC), SMTP email notifications |
-| **Sharing** | Share dialog (link / QR / embed code), `embed.js` script embed, iframe embed, custom domains |
-| **Templates & Explore** | Seed template catalog, explore page, publish/unpublish workflow |
-| **Auth & Admin** | Email/password + Google OAuth (better-auth), cookie sessions, role-gated admin panel via `ADMIN_EMAILS` |
-| **Security & UX** | Cloudflare Turnstile bot protection, dark mode, code-split routes, responsive layouts |
+---
 
 ## Tech Stack
 
-| Layer | Technology |
-|---|---|
-| **Monorepo** | Turborepo, pnpm (`pnpm@9`) |
-| **Frontend** (`apps/web`) | Vite 6, React 19, React Router 7, Tailwind CSS v4, Radix UI, TanStack Query, tRPC client |
-| **API** (`apps/server`) | Express 5, tRPC 11, trpc-to-openapi, Scalar API reference, Multer uploads |
-| **Database** | PostgreSQL + Drizzle ORM (migrations + drizzle-kit studio) |
-| **Auth** | better-auth (email/password + Google OAuth) |
-| **Payments** | Razorpay (orders, subscriptions, webhooks) |
-| **Email** | Nodemailer (SMTP) |
-| **Hosting** | Vercel (frontend), Render (API + database) |
+| Layer | Technologies |
+| --- | --- |
+| **Frontend** (`apps/web`) | React 19, Vite 6, TypeScript, React Router 7, Tailwind CSS v4, Radix UI primitives, TanStack Query v5, tRPC React client, dnd-kit, React Hook Form + Zod, Recharts, qrcode.react, lucide-react, sonner |
+| **Backend** (`apps/server`, `packages/api`) | Node.js, Express 5, tRPC 11, trpc-to-openapi, Scalar API Reference, Zod 4, Multer, Nodemailer, tsup, tsx |
+| **Database** (`packages/db`) | PostgreSQL 15 (Docker Compose for local development), Drizzle ORM 0.45, drizzle-kit migrations and Drizzle Studio |
+| **Auth** | better-auth with the Drizzle adapter, email/password, optional Google OAuth, `@better-auth/sso` SAML, cookie sessions, database-backed rate limiting |
+| **Payments & integrations** | Razorpay Checkout, Orders, Subscriptions and signed webhooks; Cloudflare Turnstile; SMTP email; outbound HMAC-signed webhooks |
+| **Deployment & tooling** | pnpm 9 workspaces, Turborepo 2, ESLint 9, Prettier, dotenv-cli, Vercel (frontend SPA rewrites in `apps/web/vercel.json`), Render (API), Docker Compose (local PostgreSQL) |
 
-## Architecture
+---
 
+## Project Structure
+
+```text
+.
+|-- apps/
+|   |-- web/                  # React + Vite frontend: landing, builder, dashboard, Explore, admin
+|   `-- server/               # Express API host: /trpc, /api, /auth, uploads, payments, SSE
+|-- packages/
+|   |-- api/                  # tRPC routers, OpenAPI route metadata, tRPC client, shared helpers
+|   |-- db/                   # Drizzle schema/models, 28 migrations, seeds, seed data
+|   |-- services/             # better-auth config, email, CORS/origins, rate limit, Turnstile, signing
+|   |-- validators/           # Shared Zod schemas: fields, conditional logic, templates, webhooks
+|   |-- logger/               # Shared logger and logger env config
+|   `-- config/               # Shared ESLint and TypeScript configs
+|-- scripts/                  # Helper scripts (e.g. CORS verification)
+|-- docker-compose.yml        # Local PostgreSQL 15 service (user/pass: postgres, db: dev)
+|-- .env.example              # Environment template
+|-- setup.sh                  # Env bootstrap/linking helper for Unix-like shells
+|-- turbo.json                # Turborepo task pipeline
+|-- pnpm-workspace.yaml       # pnpm workspace definition
+`-- package.json              # Root scripts and tooling
 ```
-                    ┌─────────────────────────────┐
-  Browser  ───────▶ │  apps/web (Vite + React)    │
-  (public form,     │  dashboard · builder · admin│
-   dashboard,       └──────────────┬──────────────┘
-   landing)                         │  VITE_API_URL (trpc + auth)
-                    ┌──────────────▼──────────────┐
-                    │  apps/server (Express)       │
-                    │  /trpc · /auth · /api/payments│
-                    │  /openapi.json · /docs       │
-                    └──────┬──────────────┬────────┘
-                           │              │
-                   ┌───────▼──────┐  ┌────▼────────────┐
-                   │  PostgreSQL  │  │ Razorpay        │
-                   │  (Drizzle)   │  │ + external hooks│
-                   └──────────────┘  └─────────────────┘
-```
 
-- tRPC routers live in `packages/api` and are mounted by `apps/server` on `/trpc` (JSON-RPC) and `/api` (OpenAPI).
-- better-auth endpoints are served at `/auth/*` on the API origin and consumed with `credentials: "include"`.
-- Razorpay pushes payment and subscription events to `POST /api/payments/webhook`, signature-verified before any database change.
+---
 
 ## Getting Started
 
 ### Prerequisites
 
 | Requirement | Version |
-|---|---|
-| Node.js | 18+ (20 LTS recommended) |
+| --- | --- |
+| Node.js | 22+ (required by the API package; root declares `>=18`) |
 | pnpm | 9.x (`npm i -g pnpm@9`) |
-| PostgreSQL | 14+ |
+| PostgreSQL | 14+ (Docker Compose provides PostgreSQL 15) |
+| Docker (optional) | For the bundled local PostgreSQL service |
 
-### 1. Install dependencies
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/<your-github-username>/formly.git
+cd formly
+```
+
+### 2. Install dependencies
 
 ```bash
 pnpm install
 ```
 
-### 2. Configure environment
+### 3. Environment setup
 
 ```bash
 cp .env.example .env
 ```
 
-Fill in at least the required values (see [Configuration Reference](#configuration-reference)).
+Set at least `DATABASE_URL` and `BETTER_AUTH_SECRET` (32+ characters). Vite and Drizzle Kit read `.env` from their own package folders, so copy the root file into both after editing:
 
-### 3. Run database migrations
+```bash
+cp .env apps/web/.env
+cp .env packages/db/.env
+```
+
+On Windows PowerShell, use `Copy-Item .env.example .env`, `Copy-Item .env apps/web/.env`, and `Copy-Item .env packages/db/.env`. `setup.sh` can automate the copy/linking on Unix-like shells. The server dev script and root `pnpm dev` load the root `.env` directly via `dotenv-cli`.
+
+#### Core variables
+
+| Variable | Placeholder | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5432/dev` | Required. PostgreSQL connection string. |
+| `BETTER_AUTH_SECRET` | `<random-secret-at-least-32-characters>` | Required. Signs auth tokens; must be 32+ chars and not a known placeholder. |
+| `BETTER_AUTH_URL` | `http://localhost:8000` | Public API origin used by better-auth. Set to the deployed HTTPS API URL in production. |
+| `BASE_URL` | `http://localhost:8000` | Public API origin used in the OpenAPI document and absolute links. |
+| `FRONTEND_URL` | `http://localhost:3000` | Allowed browser origin(s); comma-separated list accepted. Required in production. |
+| `NODE_ENV` | `development` | `development` or `prod` (use `prod` for deployment). |
+| `PORT` | `8000` | API port. Render supplies this in production. |
+| `AUTH_COOKIE_SAME_SITE` | `lax` | `lax`, `strict`, or `none`. Use `none` for cross-site HTTPS frontend/API domains. |
+| `AUTH_COOKIE_DOMAIN` | `.example.com` | Optional. Set when frontend and API share a parent domain. |
+| `TRUST_PROXY` | `x-forwarded-for` | Optional. Proxy header carrying the real client IP. Any non-empty value also enables Express `trust proxy` (one hop). |
+| `CORS_EXTRA_ORIGINS` | `https://docs.example.com` | Optional. Comma-separated additional allowed origins. |
+| `VITE_API_URL` | `http://localhost:8000/trpc` | Frontend tRPC endpoint, including `/trpc`. Build-time variable. |
+| `VITE_TURNSTILE_SITE_KEY` | `<turnstile-site-key>` | Optional. When set, renders the Turnstile widget on public forms. Build-time variable. |
+
+#### Optional integration variables
+
+| Variable | Placeholder | Notes |
+| --- | --- | --- |
+| `ADMIN_EMAILS` | `admin@example.com,ops@example.com` | Optional. Comma-separated emails granted admin access. |
+| `GOOGLE_OAUTH_CLIENT_ID` | `<google-client-id>.apps.googleusercontent.com` | Optional. Enables Google sign-in with the secret below. |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | `<google-client-secret>` | Optional. Google OAuth secret. |
+| `TURNSTILE_SECRET_KEY` | `<turnstile-secret-key>` | Optional locally (development skips the check when unset). Production requires this or `TURNSTILE_DISABLED=true`. |
+| `TURNSTILE_DISABLED` | `true` | Set `true` to explicitly disable Turnstile verification when no secret is configured. |
+| `RAZORPAY_KEY_ID` | `rzp_test_xxxxxxxxxxxxxx` | Optional. Razorpay key ID for form payments and plan purchases. |
+| `RAZORPAY_KEY_SECRET` | `<razorpay-key-secret>` | Optional. Razorpay key secret. |
+| `RAZORPAY_WEBHOOK_SECRET` | `<razorpay-webhook-secret>` | Optional. Verifies `POST /api/payments/webhook` signatures. |
+| `RAZORPAY_PRO_PLAN_ID` | `plan_xxxxxxxxxxxxxx` | Optional. Razorpay plan ID used for Pro subscriptions. |
+| `SMTP_HOST` | `smtp.example.com` | Optional. Email is disabled when unset. |
+| `SMTP_USER` | `user@example.com` | Optional. SMTP username. |
+| `SMTP_PASSWORD` | `<smtp-password>` | Optional. SMTP password. |
+| `EMAIL_FROM` | `Formly <no-reply@example.com>` | Optional. Defaults to `SMTP_USER` when it is an email, otherwise `Formly <noreply@formly.app>`. |
+| `UPLOAD_SIGNING_SECRET` | `<random-secret>` | Optional. Signs upload download URLs; falls back to `BETTER_AUTH_SECRET`. |
+| `DOMAIN_VERIFICATION_DNS_TARGET` | `cname.formly.example.com` | Optional. CNAME target shown for custom-domain setup; omit to offer TXT verification only. |
+
+#### Optional tuning variables (defaults used when omitted)
+
+| Variable | Placeholder | Notes |
+| --- | --- | --- |
+| `SMTP_PORT` | `587` | SMTP port; port `465` uses implicit TLS. |
+| `FORGOT_PASSWORD_ENABLED` | `true` | Shows/enables forgot-password flow when SMTP is configured. |
+| `REQUIRE_EMAIL_VERIFICATION` | `false` | Requires email verification before sign-in. |
+| `DOMAIN_VERIFICATION_TXT_PREFIX` | `_formly` | Subdomain prefix for custom-domain TXT challenges. |
+| `UPLOADS_DIR` | `./uploads` | Upload storage directory (relative to the API process; `apps/server/uploads` in dev). |
+| `UPLOAD_SWEEP_GRACE_HOURS` | `24` | Hours an unclaimed upload is kept before cleanup. |
+| `UPLOAD_SWEEP_INTERVAL_MS` | `3600000` | Sweeper interval in ms; `0` disables the sweeper. |
+| `WEBHOOK_WORKER_INTERVAL_MS` | `15000` | Webhook retry worker interval in ms; `0` disables it. |
+| `WEBHOOK_RETRY_BASE_MS` | `15000` | First retry delay in ms; doubles per attempt. |
+| `WEBHOOK_RETRY_MAX_MS` | `3600000` | Maximum retry backoff in ms. |
+| `WEBHOOK_MAX_ATTEMPTS` | `5` | Attempts before a delivery is dead-lettered. |
+| `WEBHOOK_AUTO_DISABLE_FAILURES` | `25` | Consecutive failures before disabling a webhook; `0` never disables. |
+| `WEBHOOK_RETENTION_DAYS` | `30` | Days settled deliveries are retained. |
+| `DATA_RETENTION_INTERVAL_MS` | `86400000` | Cleanup sweep interval for expired drafts and old audit records in ms; `0` disables it. |
+| `AUDIT_LOG_RETENTION_DAYS` | `90` | Days Enterprise audit records are kept. |
+| `SUBSCRIPTION_SYNC_STALE_MS` | `300000` | Age in ms after which subscription state is treated as stale and reconciled. |
+| `LOGGER_LEVEL` | `error` | `error`, `info`, or `debug`. Defaults to `debug` in development and `error` otherwise. |
+
+> `VITE_*` values are inlined into the frontend bundle at build time; changing them requires a frontend rebuild/redeploy.
+
+### 4. Start PostgreSQL
+
+Use the bundled service (credentials match the placeholder `DATABASE_URL`):
+
+```bash
+docker compose up -d postgresdb
+```
+
+Or point `DATABASE_URL` at any PostgreSQL 14+ database.
+
+### 5. Run migrations and seed data
 
 ```bash
 pnpm db:migrate
-```
-
-Seed the template catalog and the 60 built-in themes:
-
-```bash
 pnpm --filter @repo/db db:seed
 ```
 
-### 4. Start development servers
+The seed command upserts plan prices and adds the 60 built-in themes, 25 templates, and 6 Explore demo forms. It is safe to re-run.
+
+### 6. Run the frontend and backend
+
+Combined development (both apps via Turborepo):
 
 ```bash
 pnpm dev
 ```
 
-| URL | What |
-|---|---|
-| http://localhost:3000 | Formly frontend (Vite) |
-| http://localhost:8000 | Formly API (Express) |
-| http://localhost:8000/docs | OpenAPI reference (Scalar) |
-| http://localhost:8000/openapi.json | OpenAPI document |
+Or run each app separately:
 
-## Configuration Reference
+```bash
+# Backend (Express + tRPC + OpenAPI)
+pnpm --filter @repo/server dev
 
-All configuration is loaded via `.env` at the repo root (workspaces share it through `dotenv`).
+# Frontend (Vite)
+pnpm --filter web dev
+```
 
-### Required
+| URL | Service |
+| --- | --- |
+| `http://localhost:3000` | Frontend (Vite dev server) |
+| `http://localhost:8000` | Backend API |
+| `http://localhost:8000/docs` | Interactive API reference (Scalar) |
+| `http://localhost:8000/openapi.json` | OpenAPI document |
+| `http://localhost:8000/health` | Liveness check |
+| `http://localhost:8000/ready` | Readiness check (verifies database connectivity) |
 
-| Variable | Description |
-|---|---|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `BETTER_AUTH_SECRET` | Secret used to sign auth tokens (min 16 chars) |
-| `BETTER_AUTH_URL` | Canonical URL of the API (e.g. `https://api.example.com`) |
-| `BASE_URL` | Public API base URL (same as `BETTER_AUTH_URL` in production) |
-| `FRONTEND_URL` | Public frontend origin (must match the browser origin) |
-| `VITE_API_URL` | Frontend build-time: tRPC endpoint of the API (e.g. `https://api.example.com/trpc`) |
-| `PORT` | API port (default `8000`) |
-| `NODE_ENV` | `development` or `prod` — CORS is only enabled when **not** `prod` |
-
-### Enterprise operations
-
-- Enterprise SAML SSO is configured per account (this project does not have an organization or membership model). An existing Formly account must publish the DNS TXT challenge shown in Profile before SSO sign-in is enabled. New account creation through SSO is disabled.
-- Audit events are recorded for successful Enterprise tRPC mutations. Audit records and expired form drafts are removed by the API server's daily retention sweeper; audit records are retained for 90 days and drafts expire after 90 days.
-- Analytics charts receive PostgreSQL notification events over server-sent events, with periodic polling retained as a fallback. The API server therefore needs a PostgreSQL connection that supports `LISTEN`/`NOTIFY`.
-- Run `pnpm --filter @repo/db db:seed` after migrations to populate the full built-in theme catalog. Users can share and duplicate themes through the builder's theme editor.
-- No dedicated success-manager service or 99.9% uptime SLA is provided.
-
-### Optional (leave empty to disable the feature)
-
-| Variable | Purpose |
-|---|---|
-| `ADMIN_EMAILS` | Comma-separated emails granted admin access |
-| `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | Google OAuth sign-in |
-| `TURNSTILE_SECRET_KEY` / `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile bot protection |
-| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | Razorpay test/live keys |
-| `RAZORPAY_WEBHOOK_SECRET` | Razorpay webhook signature secret |
-| `RAZORPAY_PRO_PLAN_ID` | Razorpay plan ID used for Pro subscriptions |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | Email notifications |
-
-> `VITE_*` variables are inlined into the frontend bundle at build time — changing them requires a frontend rebuild/redeploy.
->
-> For local development, keep `BETTER_AUTH_URL` and `BASE_URL` set to the API origin (for example, `http://localhost:8000`). Only `VITE_API_URL` includes the `/trpc` suffix.
-
-## Available Scripts
+Other useful root commands:
 
 | Command | Description |
-|---|---|
-| `pnpm dev` | Watch-mode dev servers for web + API |
+| --- | --- |
 | `pnpm build` | Build all apps and packages |
 | `pnpm lint` | Lint all apps and packages |
-| `pnpm check-types` | Typecheck all apps and packages |
+| `pnpm check-types` | Type-check all apps and packages |
 | `pnpm format` | Format code with Prettier |
-| `pnpm db:migrate` | Apply database migrations |
+| `pnpm db:migrate` | Apply migrations |
 | `pnpm db:generate` | Generate migrations from schema changes |
-| `pnpm db:seed` | Seed the template catalog and built-in theme catalog |
-| `pnpm --filter @repo/db dev` | Open Drizzle Studio (DB browser) |
+| `pnpm --filter @repo/db db:seed` | Seed prices, themes, templates, and demo forms |
+| `pnpm --filter @repo/db dev` | Open Drizzle Studio |
+| `pnpm --filter @repo/server test` | Run the server CORS tests |
 
-## Webhooks
+### Production build and deployment notes
 
-### Form webhooks
+- Build everything with `pnpm build`; the API starts from its bundled output with `pnpm --filter @repo/server start` (Node 22+).
+- **Frontend (Vercel):** deploy from the repository root or `apps/web` (include workspace packages outside the root directory), build with `pnpm --filter web build`, output `dist`. `apps/web/vercel.json` rewrites all routes to `/index.html` for SPA routing. Set `VITE_API_URL` (and `VITE_TURNSTILE_SITE_KEY` if used) at build time.
+- **API (Render or similar):** build with `pnpm install --frozen-lockfile && pnpm --filter @repo/server build` and start with `pnpm --filter @repo/server start`; use Node 22+. Set `NODE_ENV=prod`, HTTPS `BETTER_AUTH_URL`/`BASE_URL`, `FRONTEND_URL` to the frontend origin, and `AUTH_COOKIE_SAME_SITE=none` when frontend and API are on different sites. Set `TRUST_PROXY=x-forwarded-for` behind a proxy.
+- Run hosted migrations from your machine or a release job with `DATABASE_URL` pointing at the hosted database: `pnpm --filter @repo/db db:migrate`.
+- Configure integrations against the public URLs: Razorpay webhook `https://<api-host>/api/payments/webhook` and Google OAuth redirect URI `https://<api-host>/auth/callback/google`.
+- Uploads and avatars are stored on disk under `UPLOADS_DIR`; hosts with ephemeral filesystems (such as Render) need a persistent disk mounted there or object storage.
+- The server needs PostgreSQL `LISTEN`/`NOTIFY` support for live analytics events (with polling as fallback).
 
-Outbound notifications configured per form. Requests are signed:
+---
 
-```
-x-formly-signature: sha256=<hmac-sha256(secret, body)>
-User-Agent: Formly-Webhooks/1.0
-```
+## API Overview
 
-### Razorpay webhooks
+- REST endpoints generated via `trpc-to-openapi` are mounted under `/api` (base URL `BASE_URL + "/api"`); the OpenAPI document is at `/openapi.json` and the Scalar UI is at `/docs`.
+- The same router is available as typed tRPC procedures at `/trpc` (the UI uses tRPC-only procedures for builder autosave/version history, drafts, response reopening, and SAML SSO setup).
+- better-auth handles `/auth/*` (for example `POST /auth/sign-in/email`); sessions use cookies, so browser requests send credentials.
+- Standalone Express routes handle `GET /health`, `GET /ready`, `POST /upload`, `GET /uploads/*`, `GET /uploads/avatars/*`, `POST|DELETE /api/profile/avatar`, `POST /api/profile/delete-account`, `POST /api/payments/create-order|verify|webhook`, and the SSE stream `GET /api/analytics/:formId/events`.
 
-Razorpay pushes events to `POST /api/payments/webhook` at the API origin. Every payload is verified against `RAZORPAY_WEBHOOK_SECRET`, then applied:
+| Method | Route | Purpose |
+| --- | --- | --- |
+| `POST` | `/auth/sign-up/email`, `/auth/sign-in/email` | Register or sign in with email/password (better-auth) |
+| `POST` | `/auth/sign-out` | Sign out the current session (also `POST /api/auth/sign-out`) |
+| `GET` | `/auth/callback/google` | Google OAuth callback (when configured) |
+| `GET` | `/api/auth/config` | Public auth feature flags (email verification, forgot password) |
+| `GET` | `/api/auth/session` | Current session and user |
+| `POST` | `/api/auth/verification-email`, `/api/auth/forgot-password`, `/api/auth/reset-password` | Resend verification, request reset, reset password |
+| `POST` | `/api/auth/change-password` | Change password |
+| `GET` | `/api/auth/sessions` | List active sessions |
+| `POST` / `DELETE` | `/api/auth/sessions/{sessionId}/revoke`, `/api/auth/sessions/revoke-others`, `/api/sessions/{sessionId}`, `/api/sessions/others` | Revoke one, many, or all other sessions |
+| `GET` | `/api/profile/export` | Export the account's data as JSON |
+| `PATCH` | `/api/profile` | Update profile details |
+| `GET` / `PATCH` | `/api/profile/notifications` | Read or update notification preferences |
+| `POST` / `DELETE` | `/api/profile/avatar` | Upload/replace or remove the profile avatar |
+| `POST` | `/api/auth/delete-account` | Delete the signed-in account (raw alias: `POST /api/profile/delete-account`) |
+| `POST` | `/api/forms` | Create a form |
+| `GET` | `/api/forms` | List the signed-in user's forms with counts |
+| `GET` | `/api/forms/{id}` | Get a form with fields, theme, and settings |
+| `GET` | `/api/forms/slug/{slug}` | Get an owned form by slug |
+| `PATCH` | `/api/forms/{id}` | Update form metadata, settings, visibility, or theme |
+| `DELETE` | `/api/forms/{id}` | Delete a form |
+| `POST` | `/api/forms/{id}/publish`, `/unpublish`, `/clone`, `/archive`, `/restore` | Publish, unpublish, duplicate, archive, or restore a form |
+| `GET` | `/api/forms/check-slug/{slug}`, `/api/forms/check-domain/{domain}` | Check slug or custom-domain availability |
+| `GET` | `/api/forms/{id}/domain` | Get the custom-domain verification challenge and required DNS records |
+| `POST` | `/api/forms/{id}/domain/verify`, `/domain/confirm`, `/domain/remove` | Request/refresh verification, check DNS and confirm, or remove the domain |
+| `POST` | `/api/fields` | Add a field |
+| `PATCH` / `DELETE` | `/api/fields/{id}` | Update or delete a field |
+| `POST` | `/api/fields/reorder` | Reorder fields |
+| `GET` | `/api/public/forms/{slug}` | Load a published form by slug for rendering (password required when protected; custom domains resolve via tRPC `public.resolveDomain`) |
+| `POST` | `/api/public/forms/{slug}/responses` | Submit a response |
+| `GET` | `/api/explore/forms` | List published public forms on Explore |
+| `GET` | `/api/responses` | Paginated response ledger |
+| `GET` | `/api/responses/csv` | Export responses as CSV |
+| `PATCH` / `DELETE` | `/api/responses/{id}` | Update response metadata/answers or delete a response |
+| `GET` | `/api/responses/{formId}/uploads` | List uploaded files attached to a form's responses |
+| `GET` | `/api/analytics/{formId}` | Views, responses, completion rate, average completion time, trends, device/browser breakdown |
+| `GET` | `/api/analytics/{formId}/fields`, `/dropoff` | Per-field answer breakdown; drop-off funnel |
+| `GET` | `/api/analytics/:formId/events` | Server-Sent Events stream for live analytics (Express) |
+| `GET` | `/api/usage/me` | Current plan usage counters |
+| `GET` | `/api/templates`, `/api/templates/{id}` | List/filter templates; get template detail |
+| `POST` | `/api/templates/{id}/use` | Create a new form from a template |
+| `GET` / `POST` | `/api/themes` | List themes or create a custom theme |
+| `PATCH` / `DELETE` | `/api/themes/{id}` | Update or delete a custom theme |
+| `GET` | `/api/plans` | Plan catalogue, prices, and entitlements |
+| `POST` | `/api/plans/billing-currency` | Save billing currency preference (INR or USD) |
+| `POST` | `/api/payments/create-order` | Create a Razorpay order for a payment field or plan checkout |
+| `POST` | `/api/payments/verify` | Verify a Razorpay checkout signature for a plan purchase |
+| `POST` | `/api/payments/webhook` | Razorpay webhook receiver (signature-verified, idempotent) |
+| `GET` | `/api/payments` | Per-form payment ledger (owner only) |
+| `POST` | `/api/payments/refund` | Full or partial Razorpay refund (owner or admin) |
+| `GET` | `/api/payments/plans/history`, `/api/billing/payments` | Plan payment history for the signed-in user |
+| `GET` | `/api/billing/payments/{id}/invoice` | Generate an HTML invoice for a paid purchase |
+| `POST` | `/api/billing/payments/{id}/retry` | Retry a pending plan payment |
+| `GET` | `/api/subscriptions/me` | Current Razorpay subscription state |
+| `POST` | `/api/subscriptions/pro`, `/verify-payment`, `/sync`, `/cancel` | Start Pro subscription, verify payment, sync state, or cancel |
+| `GET` / `POST` | `/api/webhooks` | List or create per-form webhooks |
+| `PATCH` / `DELETE` | `/api/webhooks/{id}` | Update or delete a webhook |
+| `GET` | `/api/webhooks/{id}/secret`, `/api/webhooks/{id}/deliveries` | Reveal signing secret; list deliveries |
+| `POST` | `/api/webhooks/{id}/rotate-secret`, `/test`, `/api/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver`, `/resign` | Rotate secret, send test event, redeliver, or re-sign a stored delivery |
+| `GET` | `/api/webhook-events`, `/api/webhooks/preview` | Event catalogue; preview a signed payload |
+| `POST` | `/upload` | Multipart upload for `file_upload` fields (Express; default 25 MB limit) |
+| `GET` | `/uploads/:storedName`, `/uploads/avatars/:storedName` | Serve signed uploads and avatars (Express) |
+| `GET` | `/api/admin/stats` | Platform stats |
+| `GET` | `/api/admin/users` | Search/list users |
+| `PATCH` | `/api/admin/users/{id}/role`, `/api/admin/users/{id}/plan` | Change a user's role or plan |
+| `POST` | `/api/admin/users/{id}/verify`, `/suspend`, `/password` | Verify, suspend/unsuspend, or reset a user's password |
+| `DELETE` | `/api/admin/users/{id}` | Delete a user |
+| `GET` | `/api/admin/forms`, `/api/admin/explore` | All platform forms; Explore curation list |
+| `PATCH` / `POST` / `DELETE` | `/api/admin/forms/{id}/featured`, `/api/admin/forms/{id}/unpublish`, `/api/admin/forms/{id}` | Feature/unfeature, unpublish, or delete a form |
+| `GET` / `POST` | `/api/admin/templates` | List or create templates |
+| `PATCH` / `DELETE` | `/api/admin/templates/{id}` | Update or delete a template |
+| `GET` | `/api/audit` | Enterprise audit log |
+| `GET` | `/health`, `/ready` | Liveness and database readiness checks (Express) |
 
-| Event | Effect |
-|---|---|
-| `payment.captured` / `payment.authorized` / `order.paid` | Mark submission as paid |
-| `payment.failed` | Mark submission as failed |
-| `payment.refunded` / `refund.processed` | Mark submission as refunded |
-| `subscription.activated` | Upgrade user plan → `pro` |
-| `subscription.cancelled` / `completed` / `halted` / `paused` | Downgrade user plan → `free` |
+---
 
-## Deployment
+## Database Schema
 
-Formly is deployed as **two stateless services + one managed database**.
+The schema lives in `packages/db/models/*`, is re-exported from `packages/db/schema.ts`, and is managed by 28 SQL migrations in `packages/db/drizzle/`. It contains 26 tables covering accounts, forms, responses, billing, and platform operations.
 
-### Option A: Render + Vercel (recommended)
+| Table(s) | Purpose | Key relationships |
+| --- | --- | --- |
+| `users` | Account profile, plan (`free`/`pro`/`enterprise`), role (`user`/`admin`), billing currency/cycle, plan status and expiry, notification preferences, suspension state | Parent of sessions, accounts, forms, custom themes, plan payments, usage counters, audit logs |
+| `sessions`, `accounts`, `verifications`, `sso_provider` | better-auth session, OAuth account, verification token, and per-user SAML SSO provider records | `sessions` and `accounts` reference `users` (cascade delete) |
+| `forms` | Form metadata, slug, status (`draft`/`published`/`unpublished`), visibility (`public`/`unlisted`), settings JSON (password hash, schedule, limits, notifications, screens, layout), custom domain and verification status, template category, featured flag | `ownerId` references `users`; `themeId` references `themes`; parent of fields, responses, views, payments, uploads, webhooks, versions, drafts, domain verification |
+| `fields`, `field_options` | Ordered form fields using the 17-value `field_type` enum, validation/conditional-logic JSON; selectable options per field | Both reference `forms` and `fields` with cascade deletes; options cascade with their field |
+| `responses`, `answers` | Submitted responses (timing, IP hash, device/browser, edit token, notes, tags, star) and per-field answer values | Responses reference `forms`; answers reference `responses` and `fields` with cascade deletes |
+| `form_views` | View events for analytics (device, browser, timestamp) | References `forms` (cascade delete) |
+| `themes` | 60 seeded built-in themes plus user-created themes: name, category (8-value enum), font, colors/background JSON, public flag | Optional `ownerId` references `users`; referenced by `forms.themeId` |
+| `form_versions` | Named snapshots of form title, description, theme, settings, and fields JSON with a per-form version number | References `forms` (cascade delete) |
+| `form_drafts` | Save-and-continue-later partial answers, resume token, current step, browser/visitor binding, expiry | References `forms` (cascade delete) |
+| `domain_verifications` | DNS TXT/CNAME challenge token, status (`pending`/`verified`/`failed`), and expiry for custom domains | One per form; references `forms` (cascade delete) |
+| `form_payments` | Razorpay orders for payment fields: amount/refunded amounts, currency, status (`created`/`paid`/`failed`/`refunded`), payment/order IDs | References `forms`, `fields`, and optionally `responses` |
+| `form_file_uploads` | Uploaded file metadata (stored/original name, MIME type, size, uploader IP hash, field/response binding); unclaimed uploads are swept after a grace period | References `forms`, `fields`, and optionally `responses` |
+| `form_webhooks`, `form_webhook_deliveries` | Per-form endpoints with subscribed events and signing secret; delivery attempts with status (`pending`/`success`/`retrying`/`dead`), response code, retry schedule, and stored body | Both reference `forms`; deliveries reference `form_webhooks` (cascade delete) |
+| `plans`, `plan_prices` | Plan catalogue (`free`/`pro`/`enterprise`) with features/entitlements JSON; editable prices per plan and currency (`INR`/`USD`) for monthly and yearly totals | `plan_prices.planId` references `plans.key` (cascade delete) |
+| `plan_payments` | Plan purchase orders: plan, billing cycle, currency, amount, Razorpay IDs, status, paid/expiry timestamps, invoice number | `userId` references `users` (cascade delete) |
+| `usage_counters` | Monthly response usage per user and period (`YYYY-MM`) for plan limit enforcement | `ownerId` references `users` (cascade delete) |
+| `razorpay_webhook_events` | Idempotency log for inbound Razorpay webhooks (unique event ID, status, payload, attempts, error, timestamps) | Standalone |
+| `audit_logs` | Audit trail of successful Enterprise mutations (owner, actor, action, resource, metadata, IP hash, user agent) | `ownerId` and `actorId` reference `users` |
+| `rate_limit_log` | Database-backed sliding-window rate limit records keyed by scope/key | Standalone |
 
-**1. Database — Render**
+---
 
-Create a PostgreSQL instance. Keep both connection strings:
+## Future Improvements
 
-- **Internal URL** → used by the API service
-- **External URL** → used only for running migrations from your machine
+- Move form uploads and avatars from local disk (`UPLOADS_DIR`) to S3-compatible object storage so production deployments do not depend on a persistent disk.
+- Expand automated testing and add CI: only a small suite exists (`src/cors.test.ts`, `routes/profile/route.test.ts`, `utils/plan-billing.test.ts`); add end-to-end coverage for the builder, public form flow, and Razorpay webhooks.
+- Add team workspaces and role-based collaboration (forms are currently single-owner; SSO is attached to individual accounts).
+- Implement scheduled email jobs for the stored weekly-summary and product-update notification preferences (currently only new-response and confirmation emails are sent).
+- Move rate limiting to Redis (or another shared low-latency store) and add metrics/tracing for horizontally scaled API instances.
 
-**2. API — Render Web Service**
+---
 
-Use the repository root as the Render Root Directory so pnpm can see the
-workspace manifest and lockfile.
+## Contributing, License & Author
 
-| Setting | Value |
-|---|---|
-| Root Directory | `.` (repository root) |
-| Build Command | `pnpm install --frozen-lockfile && pnpm --filter @repo/server build` |
-| Start Command | `pnpm --filter @repo/server start` |
-| Node version | 22 or newer |
+### Contributing
 
-The server package already has `build` and `start` scripts. Its `tsup`
-configuration bundles `@repo/*` workspace dependencies into `dist`, so this
-build command includes the API's workspace packages without separate package
-build scripts.
+1. Fork the repository and create a feature branch (`git checkout -b feat/my-change`).
+2. Install dependencies with `pnpm install`, configure `.env`, and apply migrations/seeds as described in [Getting Started](#getting-started).
+3. Keep changes typed and scoped; run `pnpm lint`, `pnpm check-types`, and `pnpm build` before opening a pull request.
+4. Describe the change, affected routes/pages, and verification steps in the pull request.
 
-**3. Backend environment — Render**
+### License
 
-Required for this deployment:
+Private project. All rights reserved.
 
-```
-DATABASE_URL=<Neon PostgreSQL URL>
-BETTER_AUTH_SECRET=<random secret, at least 32 characters>
-BETTER_AUTH_URL=https://<api>.onrender.com
-BASE_URL=https://<api>.onrender.com
-FRONTEND_URL=https://<frontend>.vercel.app
-NODE_ENV=prod
-AUTH_COOKIE_SAME_SITE=none
-TRUST_PROXY=1
-```
+### Author
 
-Render supplies `PORT`. `AUTH_COOKIE_SAME_SITE=none` is needed for auth
-cookies between the separate Vercel and Render sites. `TRUST_PROXY=1` enables
-the single Render proxy hop for client IP handling. Keep `AUTH_COOKIE_DOMAIN`
-unset for the default separate Vercel and Render domains.
+**Uday Patil**
 
-Backend environment variables:
-
-| Variable(s) | Required? | Purpose |
-|---|---|---|
-| `DATABASE_URL` | Yes | Neon PostgreSQL connection |
-| `BETTER_AUTH_SECRET` | Yes | Auth signing/encryption secret; at least 32 characters |
-| `BETTER_AUTH_URL` | Yes | Public API origin used by Better Auth |
-| `BASE_URL` | Yes | Public API origin used to build absolute URLs |
-| `FRONTEND_URL` | Yes | Vercel origin allowed by CORS and auth |
-| `NODE_ENV` | Yes | Set to `prod` (the value accepted by the shared service/logger config) |
-| `AUTH_COOKIE_SAME_SITE` | Yes for separate Vercel/Render domains | Set to `none` for cross-site auth cookies |
-| `PORT` | Platform-provided | Render sets this; the server falls back to `8000` locally |
-| `TRUST_PROXY` | Recommended | Set to `1` on Render for client IP handling |
-| `CORS_EXTRA_ORIGINS`, `AUTH_COOKIE_DOMAIN` | No | Additional allowed origins; shared cookie domain only for matching subdomains |
-| `ADMIN_EMAILS` | No | Comma-separated admin accounts |
-| `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | No | Enable Google sign-in when both are set |
-| `TURNSTILE_SECRET_KEY` or `TURNSTILE_DISABLED` | One is needed for production form submissions | Use the secret with the Vite site key, or explicitly set `TURNSTILE_DISABLED=true` |
-| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_PRO_PLAN_ID` | No | Needed only when Razorpay payments/subscriptions are enabled |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | No | Configure these to enable email; port defaults to `587` |
-| `FORGOT_PASSWORD_ENABLED`, `REQUIRE_EMAIL_VERIFICATION` | No | Email/auth feature flags; default to `true` and `false` respectively |
-| `UPLOADS_DIR`, `UPLOAD_SIGNING_SECRET`, `UPLOAD_SWEEP_GRACE_HOURS`, `UPLOAD_SWEEP_INTERVAL_MS` | No | Upload path/signing and orphan cleanup; see the disk warning below |
-| `DOMAIN_VERIFICATION_DNS_TARGET`, `DOMAIN_VERIFICATION_TXT_PREFIX` | No | Custom-domain verification; TXT prefix defaults to `_formly` |
-| `WEBHOOK_WORKER_INTERVAL_MS`, `WEBHOOK_RETRY_BASE_MS`, `WEBHOOK_RETRY_MAX_MS`, `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_AUTO_DISABLE_FAILURES`, `WEBHOOK_RETENTION_DAYS` | No | Outgoing webhook retry/retention settings |
-| `DATA_RETENTION_INTERVAL_MS`, `AUDIT_LOG_RETENTION_DAYS` | No | Draft and audit cleanup; defaults to daily and 90 days |
-| `SUBSCRIPTION_SYNC_STALE_MS`, `LOGGER_LEVEL` | No | Subscription-sync age and log verbosity |
-
-Frontend Vercel build-time variables:
-
-| Variable | Required? | Purpose |
-|---|---|---|
-| `VITE_API_URL` | Yes | API tRPC URL, including `/trpc` |
-| `VITE_TURNSTILE_SITE_KEY` | Only when `TURNSTILE_SECRET_KEY` is configured | Public Turnstile widget key |
-
-**4. Frontend — Vercel**
-
-| Setting | Value |
-|---|---|
-| Root Directory | `apps/web` |
-| Install Command | `pnpm install --frozen-lockfile` |
-| Build Command | `pnpm --filter web build` |
-| Output Directory | `dist` |
-
-Enable the Vercel setting to include files outside the Root Directory, since
-the app uses workspace packages. Set these Vercel build-time variables:
-
-```
-VITE_API_URL=https://<api>.onrender.com/trpc
-VITE_TURNSTILE_SITE_KEY=<site key, or empty when Turnstile is disabled>
-```
-
-[`apps/web/vercel.json`](./apps/web/vercel.json) rewrites client-side routes to
-`/index.html`, so direct links and refreshes such as `/dashboard` work.
-
-**5. Database migrations — run once from your machine**
-
-```powershell
-$env:DATABASE_URL = Read-Host 'Paste Neon direct PostgreSQL connection string'
-pnpm --filter @repo/db db:migrate
-```
-
-**6. Post-deploy integration**
-
-| Service | URL |
-|---|---|
-| Razorpay webhook | `https://<api>.onrender.com/api/payments/webhook` (payment and subscription events) |
-| Google OAuth redirect URI | `https://<api>.onrender.com/auth/callback/google` |
-| Turnstile widget | Allow the frontend hostname |
-
-### Render's ephemeral filesystem
-
-Form attachments are written by `POST /upload` to `UPLOADS_DIR` (default
-`./uploads`); profile images are written under `UPLOADS_DIR/avatars`. Render's
-local filesystem is not permanent, so files can disappear across deploys or
-restarts while their database metadata and links remain. Use a Render
-persistent disk mounted at `UPLOADS_DIR`, or move these uploads to object
-storage before relying on them in production.
-
-### Localhost defaults
-
-The code has local-development fallbacks such as `http://localhost:8000` for
-`VITE_API_URL`, `BASE_URL`, and `BETTER_AUTH_URL`, and `http://localhost:3000`
-for `FRONTEND_URL`. They are appropriate locally but will point deployed
-browsers/server links back at the visitor's own computer if production
-environment variables are missing. Configure the production URLs above.
-
-## Project Structure
-
-```
-├── apps/
-│   ├── web/                 # Vite + React frontend (landing, builder, dashboard, admin)
-│   └── server/              # Express + tRPC API (port 8000)
-├── packages/
-│   ├── api/                 # tRPC routers (builder, public, payment, subscription, admin, ...)
-│   ├── db/                  # Drizzle schema, migrations, seed templates
-│   ├── services/            # better-auth config, Nodemailer email
-│   ├── logger/              # shared logger
-│   └── config/              # shared ESLint / TypeScript configs
-├── docs/
-│   └── backend-design.md    # architecture & API design notes
-├── .env.example             # reference environment file
-└── README.md
-```
-
-## License
-
-Private project.
+- GitHub: `https://github.com/<your-github-username>`
+- LinkedIn: `https://www.linkedin.com/in/<your-linkedin-handle>`
